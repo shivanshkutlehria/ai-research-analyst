@@ -1,4 +1,5 @@
 import os
+import traceback
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -90,6 +91,10 @@ async def ask_endpoint(request: AskRequest):
             chat_history=history,
         )
     except Exception as e:
+        print("========== /ask ERROR ==========")
+        print(f"Error: {e}")
+        traceback.print_exc()
+        print("================================")
         raise HTTPException(status_code=500, detail=str(e)) from e
 
     chat_histories[session_key] = result["chat_history"]
