@@ -34,8 +34,9 @@ _llm = None
 def get_llm():
     global _llm
     if _llm is None:
+        # llama-3.3-70b-versatile was removed from Groq (Aug 2026); gpt-oss-120b is the recommended replacement
         _llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
             temperature=0,
         )
     return _llm
