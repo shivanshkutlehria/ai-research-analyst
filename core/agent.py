@@ -26,12 +26,19 @@ class AgentState(TypedDict):
     chat_history: Annotated[list, operator.add]  # accumulates across turns
 
 
-# ── LLM setup ─────────────────────────────────────────────────────────────────
+# ── LLM setup (lazy — avoids failing import when keys are missing at boot) ─────
 
-llm = ChatGroq(
-    model="llama-3.3-70b-versatile",
-    temperature=0
-)
+_llm = None
+
+
+def get_llm():
+    global _llm
+    if _llm is None:
+        _llm = ChatGroq(
+            model="llama-3.3-70b-versatile",
+            temperature=0,
+        )
+    return _llm
 
 
 # ── Nodes ─────────────────────────────────────────────────────────────────────
@@ -62,7 +69,7 @@ def answer_node(state: AgentState) -> AgentState:
 
     # Include chat history for follow-up awareness
     messages = state.get("chat_history", []) + [HumanMessage(content=prompt_text)]
-    response = llm.invoke(messages)
+    response = get_llm().invoke(messages)
     answer = response.content
 
     # Append this exchange to history
