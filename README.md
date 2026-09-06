@@ -22,7 +22,7 @@ A stateful AI Research Assistant designed to navigate complex academic literatur
 ## Tech Stack
 
 - Orchestration: LangGraph, LangChain Community
-- LLM Engine: Meta Llama 3.3 with Groq cloud
+- LLM Engine: OpenAI GPT-OSS 120B via Groq cloud
 - Embedding Model: Google Text Embeddings (models/embedding-001)
 - Vector Store: ChromaDB
 - Document Parsing: PyMuPDF (fitz)
