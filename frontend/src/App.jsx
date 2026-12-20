@@ -5,6 +5,15 @@ import axios from "axios"
 
 const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "")
 
+// This capability stays in this browser profile. Send it only to our API.
+const librarySlot = "research-library:" + API
+let libraryKey = localStorage.getItem(librarySlot)
+if (!libraryKey) {
+  libraryKey = crypto.randomUUID()
+  localStorage.setItem(librarySlot, libraryKey)
+}
+const libraryHeaders = { "X-Library-Key": libraryKey }
+
 function SkeletonMessage() {
   return (
     <div style={{ display: "flex", justifyContent: "flex-start" }}>
@@ -126,7 +135,7 @@ export default function App() {
   const [session, setSession] = useState(() => crypto.randomUUID())
   const [clearing, setClearing] = useState(false)
   const busy = asking || uploading || clearing
-  const headers = { "X-Chat-Key": chatKey }
+  const headers = { ...libraryHeaders, "X-Chat-Key": chatKey }
   const listVersion = useRef(0)
   const fileRef = useRef()
   const bottomRef = useRef()
@@ -164,7 +173,7 @@ export default function App() {
     const version = ++listVersion.current
     setLoadingPapers(true)
     try {
-      const res = await axios.get(API + "/papers", { timeout: 45000 })
+      const res = await axios.get(API + "/papers", { headers: libraryHeaders, timeout: 45000 })
       if (version !== listVersion.current) return
       setPapers(res.data.papers)
       setNames(res.data.names || {})
@@ -186,7 +195,7 @@ export default function App() {
     const form = new FormData()
     form.append("file", file)
     try {
-      const { data } = await axios.post(API + "/ingest", form, { timeout: 120000 })
+      const { data } = await axios.post(API + "/ingest", form, { headers: libraryHeaders, timeout: 120000 })
       await fetchPapers()
       selectPaper(data.paper_id)
       showToast(data.filename + " indexed successfully")
@@ -212,10 +221,11 @@ export default function App() {
       setMessages(prev => [...prev, {
         role: "agent", text: data.answer, pages: data.pages_searched
       }])
-    } catch {
+    } catch (error) {
       setQuestion(text)
       setMessages(prev => prev.slice(0, -1))
-      showToast("Question failed. Please retry.", "error")
+      const detail = error.response?.data?.detail
+      showToast(typeof detail === "string" ? detail : "Question failed. Please retry.", "error")
     } finally {
       setAsking(false)
     }
@@ -326,7 +336,7 @@ export default function App() {
               <button onClick={fetchPapers}>Could not load papers. Retry</button>
             ) : papers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 16 }}>
-                No papers yet
+                No papers in this browser yet
               </div>
             ) : (
               papers.map(p => (

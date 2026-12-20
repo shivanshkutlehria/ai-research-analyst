@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from langchain_core.embeddings import Embeddings
 from langchain_core.messages import AIMessage
 
-from api import server
+from api import limits, server
 from core import agent, ingest, retriever, storage
 
 
@@ -36,13 +36,16 @@ class ApiTests(unittest.TestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(chdir(directory))
         Path("papers").mkdir()
+        Path("db").mkdir()
+        for queue in limits.events.values():
+            queue.clear()
         self.enterContext(patch.dict(storage._clients, clear=True))
         for module in (ingest, retriever):
             self.enterContext(patch.object(module, "GoogleGenerativeAIEmbeddings", LocalEmbeddings))
         self.model = self.enterContext(patch.object(agent, "get_llm")).return_value
         self.model.invoke.return_value = AIMessage(content="test answer")
         self.enterContext(patch.dict(server.chat_histories, clear=True))
-        self.client = self.enterContext(TestClient(server.app))
+        self.client = self.enterContext(TestClient(server.app, headers={"X-Library-Key": str(uuid4())}))
 
     def upload(self, data, name="paper.PDF"):
         return self.client.post("/ingest", files={"file": (name, data)})
@@ -125,3 +128,25 @@ class ApiTests(unittest.TestCase):
             key = self.upload(pdf("sample")).json()["paper_id"]
             result = self.client.post("/ask", json={"question": "q", "paper_id": key})
             self.assertEqual(result.status_code, 504)
+
+    def test_library_access_requires_upload(self):
+        other = {"X-Library-Key": str(uuid4())}
+        data = pdf("private")
+        key = self.upload(data).json()["paper_id"]
+        self.assertEqual(self.client.get("/papers", headers=other).json()["papers"], [])
+        denied = self.client.post("/ask", headers=other, json={"question": "test", "paper_id": key})
+        self.assertEqual(denied.status_code, 404)
+        self.model.invoke.assert_not_called()
+        self.client.post("/ingest", headers=other, files={"file": ("second.pdf", data)})
+        self.assertEqual(self.client.get("/papers", headers=other).json()["names"], {key: "second.pdf"})
+        self.assertEqual(self.client.get("/papers").json()["names"], {key: "paper.PDF"})
+        del self.client.headers["X-Library-Key"]
+        self.assertEqual(self.client.get("/papers").status_code, 401)
+
+    def test_limits_apply_across_rotated_keys(self):
+        with patch.dict(limits.LIMITS, {"/papers": (1, 5)}):
+            self.assertEqual(self.client.get("/papers").status_code, 200)
+            response = self.client.get("/papers", headers={"X-Library-Key": str(uuid4())})
+            self.assertEqual(response.status_code, 429)
+            self.assertIn("Retry-After", response.headers)
+            self.assertEqual(self.client.get("/health").status_code, 200)

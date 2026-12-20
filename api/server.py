@@ -6,6 +6,8 @@ from tempfile import NamedTemporaryFile
 from time import monotonic
 from typing import Annotated
 
+from api.limits import guard
+from core import library
 from api.work import ingestion, questions
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, Header, HTTPException
@@ -19,15 +21,17 @@ os.makedirs("db", exist_ok=True)
 
 app = FastAPI(title="AI Research Analyst API")
 
+app.middleware("http")(guard)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-Chat-Key", "X-Library-Key"],
 )
 
 logger = logging.getLogger(__name__)
 # A random per-tab capability scopes all conversation IDs. Never log this header.
+LibraryKey = Annotated[UUID4, Header(alias="X-Library-Key")]
 ChatKey = Annotated[UUID4 | None, Header(alias="X-Chat-Key")]
 chat_histories = OrderedDict()
 in_flight = set()
@@ -64,7 +68,7 @@ async def health():
 
 
 @app.post("/ingest")
-async def ingest_endpoint(file: UploadFile = File(...)):
+async def ingest_endpoint(library_key: LibraryKey, file: UploadFile = File(...)):
     """Upload a PDF and ingest it into the vector database."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
@@ -76,10 +80,10 @@ async def ingest_endpoint(file: UploadFile = File(...)):
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "PDF exceeds 15 MiB.")
-    return await ingestion.run(index_upload, data, Path(file.filename).name)
+    return await ingestion.run(index_upload, data, Path(file.filename).name, library.owner_id(library_key))
 
 
-def index_upload(data, filename):
+def index_upload(data, filename, owner):
     from core.ingest import InvalidPDF, ingest_paper
 
     path = None
@@ -89,6 +93,7 @@ def index_upload(data, filename):
             tmp.write(data)
         paper_id = ingest_paper(str(path), source=filename)
         path.replace(Path("papers") / f"{paper_id}.pdf")
+        library.register(owner, paper_id, filename)
     except InvalidPDF as exc:
         raise HTTPException(422, str(exc)) from exc
     except HTTPException:
@@ -107,13 +112,15 @@ def index_upload(data, filename):
     }
 
 
-def answer(question, paper_id, history):
+def answer(question, paper_id, history, owner):
+    if not library.owns(owner, paper_id):
+        raise HTTPException(404, "Paper not found.")
     from core.agent import ask
     return ask(question, paper_id, chat_history=history)
 
 
 @app.post("/ask", response_model=AskResponse)
-async def ask_endpoint(request: AskRequest, chat_key: ChatKey = None):
+async def ask_endpoint(request: AskRequest, library_key: LibraryKey, chat_key: ChatKey = None):
     """Ask a question about an ingested paper."""
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
@@ -122,14 +129,15 @@ async def ask_endpoint(request: AskRequest, chat_key: ChatKey = None):
 
 
     expire_chats()
-    key = (chat_key, request.session_id, request.paper_id)
+    owner = library.owner_id(library_key)
+    key = (owner, chat_key, request.session_id, request.paper_id)
     if chat_key and request.session_id and key in in_flight:
         raise HTTPException(409, "Conversation is busy.")
     if chat_key and request.session_id:
         in_flight.add(key)
     history = chat_histories.get(key, (None, []))[1]
     try:
-        result = await questions.run(answer, request.question, request.paper_id, history)
+        result = await questions.run(answer, request.question, request.paper_id, history, owner)
     except HTTPException:
         raise
     except Exception as exc:
@@ -154,21 +162,18 @@ async def ask_endpoint(request: AskRequest, chat_key: ChatKey = None):
 
 
 @app.get("/papers")
-def list_papers():
-    """List all ingested papers."""
-    from core.retriever import paper_catalog
-
-    names = paper_catalog()
+def list_papers(library_key: LibraryKey):
+    names = library.names_for(library.owner_id(library_key))
     return {"papers": sorted(names), "count": len(names), "names": names}
 
 
 @app.delete("/chat/{session_id}")
-async def clear_chat(session_id: str, chat_key: ChatKey = None):
+async def clear_chat(session_id: str, library_key: LibraryKey, chat_key: ChatKey = None):
     if not chat_key:
         raise HTTPException(403, "Chat key required.")
-    if any(key[:2] == (chat_key, session_id) for key in in_flight):
+    if any(key[:3] == (library.owner_id(library_key), chat_key, session_id) for key in in_flight):
         raise HTTPException(409, "Conversation is busy.")
     for key in list(chat_histories):
-        if key[:2] == (chat_key, session_id):
+        if key[:3] == (library.owner_id(library_key), chat_key, session_id):
             del chat_histories[key]
     return {"message": "Chat history cleared."}
