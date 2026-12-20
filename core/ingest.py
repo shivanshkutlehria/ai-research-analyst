@@ -1,41 +1,52 @@
-import os
+import hashlib
+from pathlib import Path
 import fitz  # pymupdf
 from langchain_core.documents import Document  
 from langchain_text_splitters import RecursiveCharacterTextSplitter  
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
 from dotenv import load_dotenv
+from core.storage import get_client
 
 load_dotenv()
 
-DB_DIR = "./db"
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 100
 
 
-def extract_text_from_pdf(pdf_path: str) -> list[Document]:
-    """Extract text from PDF page by page, keeping page number as metadata."""
+MAX_BYTES = 15 * 1024 * 1024
+
+
+class InvalidPDF(ValueError):
+    pass
+
+
+def extract_text_from_pdf(pdf_path: str, source: str | None = None) -> list[Document]:
+    path = Path(pdf_path)
+    with path.open("rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise InvalidPDF("PDF exceeds 15 MiB.")
+    if b"%PDF-" not in data[:1024]:
+        raise InvalidPDF("Expected a PDF file.")
+    paper_id = hashlib.sha256(data).hexdigest()
     docs = []
-    pdf = fitz.open(pdf_path)
-
-    for page_num in range(len(pdf)):
-        page = pdf[page_num]
-        text = page.get_text("text").strip()
-
-        if not text:  # skip empty pages
-            continue
-
-        docs.append(Document(
-            page_content=text,
-            metadata={
-                "page": page_num + 1,
-                "source": os.path.basename(pdf_path),
-                "paper_id": os.path.splitext(os.path.basename(pdf_path))[0]
-            }
-        ))
-
-    pdf.close()
-    print(f"Extracted {len(docs)} pages from '{os.path.basename(pdf_path)}'")
+    try:
+        with fitz.open(stream=data, filetype="pdf") as pdf:
+            if not pdf.is_pdf or pdf.needs_pass:
+                raise InvalidPDF("Please upload an unencrypted PDF.")
+            if len(pdf) > 300:
+                raise InvalidPDF("PDF exceeds 300 pages.")
+            for number, page in enumerate(pdf, start=1):
+                text = page.get_text("text").strip()
+                if text:
+                    docs.append(Document(page_content=text, metadata={
+                        "page": number, "source": source or path.name, "paper_id": paper_id
+                    }))
+    except (fitz.FileDataError, RuntimeError) as exc:
+        raise InvalidPDF("Cannot read this PDF.") from exc
+    if not docs:
+        raise InvalidPDF("No extractable text. Scanned PDFs require OCR.")
     return docs
 
 
@@ -51,39 +62,22 @@ def chunk_documents(docs: list[Document]) -> list[Document]:
     return chunks
 
 
-def ingest_paper(pdf_path: str) -> str:
-    """Full pipeline: PDF → chunks → embeddings → ChromaDB. Returns paper_id."""
-    if not os.path.exists(pdf_path):
-        raise FileNotFoundError(f"PDF not found: {pdf_path}")
-
-    paper_id = os.path.splitext(os.path.basename(pdf_path))[0]
-
-    # Check if already ingested
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model="gemini-embedding-001",
-        task_type="RETRIEVAL_DOCUMENT",
-    )
-    vectorstore = Chroma(
-        collection_name="papers",
-        embedding_function=embeddings,
-        persist_directory=DB_DIR
-    )
-
-    existing = vectorstore.get(where={"paper_id": paper_id})
-    if existing["ids"]:
-        print(f"Paper '{paper_id}' already ingested ({len(existing['ids'])} chunks). Skipping.")
-        return paper_id
-
-    # Extract, chunk, embed, store
-    docs = extract_text_from_pdf(pdf_path)
+def ingest_paper(pdf_path: str, source: str | None = None) -> str:
+    docs = extract_text_from_pdf(pdf_path, source)
+    paper_id = docs[0].metadata["paper_id"]
     chunks = chunk_documents(docs)
-
-    Chroma.from_documents(
-        documents=chunks,
-        embedding=embeddings,
+    store = Chroma(
         collection_name="papers",
-        persist_directory=DB_DIR
+        embedding_function=GoogleGenerativeAIEmbeddings(
+            model="gemini-embedding-001", task_type="RETRIEVAL_DOCUMENT"
+        ),
+        client=get_client(),
     )
-
-    print(f"Ingested '{paper_id}' into ChromaDB successfully.")
+    # Stable IDs make a retry after a partial batch safe.
+    ids = [f"{paper_id}:{i}" for i in range(len(chunks))]
+    existing = set(store.get(where={"paper_id": paper_id}, include=[])["ids"])
+    missing = [i for i, key in enumerate(ids) if key not in existing]
+    for offset in range(0, len(missing), 64):
+        batch = missing[offset:offset + 64]
+        store.add_documents([chunks[i] for i in batch], ids=[ids[i] for i in batch])
     return paper_id

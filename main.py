@@ -25,9 +25,9 @@ def cmd_ask(question: str, paper_id: str = None):
 def cmd_chat(paper_id: str = None):
     """Interactive multi-turn chat loop."""
     from core.agent import ask
-    from core.retriever import list_ingested_papers
+    from core.retriever import paper_catalog
 
-    papers = list_ingested_papers()
+    papers = paper_catalog()
     if not papers:
         print("No papers ingested yet. Run: python main.py ingest <path/to/paper.pdf>")
         return
@@ -35,7 +35,7 @@ def cmd_chat(paper_id: str = None):
     if not paper_id:
         print("Available papers:")
         for i, p in enumerate(papers, 1):
-            print(f"  {i}. {p}")
+            print(f"  {i}. {papers[p]}  {p}")
         paper_id = input("\nEnter paper ID (or press Enter to search all): ").strip() or None
 
     print(f"\nChatting about: {'all papers' if not paper_id else paper_id}")
@@ -61,14 +61,14 @@ def cmd_chat(paper_id: str = None):
 
 def cmd_list():
     """List all ingested papers."""
-    from core.retriever import list_ingested_papers
-    papers = list_ingested_papers()
+    from core.retriever import paper_catalog
+    papers = paper_catalog()
     if not papers:
         print("No papers ingested yet.")
     else:
         print("Ingested papers:")
         for p in papers:
-            print(f"  • {p}")
+            print(f"  • {papers[p]}  {p}")
 
 
 def print_help():
@@ -82,8 +82,8 @@ Usage:
 
 Examples:
   python main.py ingest papers/attention.pdf
-  python main.py ask "What dataset was used?" attention
-  python main.py chat attention
+  python main.py ask "What dataset was used?" <paper_id_from_ingest>
+  python main.py chat <paper_id_from_ingest>
 """)
 
 

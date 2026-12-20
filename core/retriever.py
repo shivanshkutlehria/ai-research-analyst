@@ -1,11 +1,10 @@
-import os
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
 from dotenv import load_dotenv
+from core.storage import get_client
 
 load_dotenv()
 
-DB_DIR = "./db"
 
 
 def get_vectorstore() -> Chroma:
@@ -16,7 +15,7 @@ def get_vectorstore() -> Chroma:
     return Chroma(
         collection_name="papers",
         embedding_function=embeddings,
-        persist_directory=DB_DIR
+        client=get_client()
     )
 
 
@@ -54,14 +53,13 @@ def format_context(chunks: list) -> tuple[str, list[int]]:
     return context, sorted(set(pages))
 
 
+def paper_catalog() -> dict[str, str]:
+    # Listing metadata should work even without provider credentials.
+    store = Chroma(collection_name="papers", client=get_client(), embedding_function=None)
+    metadata = store.get(include=["metadatas"])["metadatas"]
+    return {m["paper_id"]: m.get("source") or m["paper_id"]
+            for m in metadata if m and m.get("paper_id")}
+
+
 def list_ingested_papers() -> list[str]:
-    """Return all unique paper_ids stored in the vector DB."""
-    vectorstore = get_vectorstore()
-    all_docs = vectorstore.get()
-    
-    paper_ids = set()
-    for meta in all_docs["metadatas"]:
-        if meta and "paper_id" in meta:
-            paper_ids.add(meta["paper_id"])
-    
-    return sorted(list(paper_ids))
+    return sorted(paper_catalog())

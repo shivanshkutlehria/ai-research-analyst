@@ -1,0 +1,91 @@
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import fitz
+from fastapi.testclient import TestClient
+from langchain_core.embeddings import Embeddings
+from langchain_core.messages import AIMessage
+
+from api import server
+from core import agent, ingest, retriever, storage
+
+
+def pdf(text):
+    with fitz.open() as doc:
+        doc.new_page().insert_text((50, 60), text)
+        return doc.tobytes()
+
+
+class LocalEmbeddings(Embeddings):
+    def __init__(self, **kwargs):
+        pass
+
+    def embed_documents(self, texts):
+        return [self.embed_query(text) for text in texts]
+
+    def embed_query(self, text):
+        return [1.0, float("first" in text)]
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(chdir(directory))
+        Path("papers").mkdir()
+        self.enterContext(patch.dict(storage._clients, clear=True))
+        for module in (ingest, retriever):
+            self.enterContext(patch.object(module, "GoogleGenerativeAIEmbeddings", LocalEmbeddings))
+        self.model = self.enterContext(patch.object(agent, "get_llm")).return_value
+        self.model.invoke.return_value = AIMessage(content="test answer")
+        self.enterContext(patch.dict(server.chat_histories, clear=True))
+        self.client = self.enterContext(TestClient(server.app))
+
+    def upload(self, data, name="paper.PDF"):
+        return self.client.post("/ingest", files={"file": (name, data)})
+
+    def test_same_filename_and_duplicate_content(self):
+        data = pdf("first study")
+        first = self.upload(data).json()["paper_id"]
+        second = self.upload(pdf("second study")).json()["paper_id"]
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, self.upload(data, "another.pdf").json()["paper_id"])
+        self.assertEqual(self.client.get("/papers").json()["count"], 2)
+        for key, text in [(first, "first study"), (second, "second study")]:
+            chunks = retriever.retrieve_chunks("first", key)
+            self.assertEqual([c.page_content for c in chunks], [text])
+        self.assertEqual(len(list(Path("papers").iterdir())), 2)
+
+    def test_invalid_uploads_leave_no_files(self):
+        for data in (b"", b"bad", b"%PDF-broken", pdf("")):
+            self.assertEqual(self.upload(data).status_code, 422)
+        self.assertEqual(self.upload(b"bad", "paper.txt").status_code, 400)
+        with patch.object(ingest, "MAX_BYTES", 10):
+            self.assertEqual(self.upload(pdf("test")).status_code, 413)
+        self.assertFalse(list(Path("papers").iterdir()))
+
+    def test_conversation_scope_and_clear(self):
+        a, b = ({"X-Chat-Key": str(uuid4())} for _ in range(2))
+        first = self.upload(pdf("first study")).json()["paper_id"]
+        other = self.upload(pdf("second study")).json()["paper_id"]
+
+        def ask(headers, paper=first, session="shared"):
+            response = self.client.post("/ask", headers=headers, json={
+                "question": "first?", "paper_id": paper, "session_id": session
+            })
+            self.assertEqual(response.status_code, 200)
+            return len(self.model.invoke.call_args.args[0])
+
+        self.assertEqual(ask(a), 1)
+        self.assertEqual(ask(b), 1)
+        self.assertEqual(ask(a, other), 1)
+        self.assertEqual(ask(a, session="new"), 1)
+        self.assertEqual(self.client.delete("/chat/shared", headers=b).status_code, 200)
+        self.assertEqual(ask(a), 3)
+        self.assertEqual(ask(b), 1)
+        self.assertEqual(ask({}), 1)
+        self.assertEqual(ask({}), 1)
+        self.assertEqual(self.client.delete("/chat/shared").status_code, 403)

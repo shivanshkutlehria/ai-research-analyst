@@ -1,10 +1,10 @@
-import { useState, useEffect } from "react"
+import { useEffect } from "react"
 
 export function Toast({ message, type = "success", onClose }) {
   useEffect(() => {
     const t = setTimeout(onClose, 3000)
     return () => clearTimeout(t)
-  }, [])
+  }, [message, onClose])
 
   const colors = {
     success: { bg: "#f0fdf4", border: "#bbf7d0", color: "#166534" },
@@ -27,18 +27,4 @@ export function Toast({ message, type = "success", onClose }) {
       <span onClick={onClose} style={{ cursor: "pointer", opacity: 0.5 }}>✕</span>
     </div>
   )
-}
-
-export function useToast() {
-  const [toast, setToast] = useState(null)
-
-  function showToast(message, type = "success") {
-    setToast({ message, type })
-  }
-
-  function hideToast() {
-    setToast(null)
-  }
-
-  return { toast, showToast, hideToast }
 }

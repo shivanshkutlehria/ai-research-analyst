@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from "react"
-import { Toast, useToast } from "./Toast"
+import { Toast } from "./Toast"
+import { useToast } from "./useToast"
 import axios from "axios"
 
-const API = "https://shivanshkutlehria-ai-research-analyst.hf.space"
+const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "")
 
 function SkeletonMessage() {
   return (
@@ -57,7 +58,7 @@ function EmptyNoPaper() {
   )
 }
 
-function EmptyPaperReady({ paperName }) {
+function EmptyPaperReady({ paperName, onClick }) {
   const suggestions = [
     "What methodology did the authors use?",
     "What are the key findings of this paper?",
@@ -82,7 +83,7 @@ function EmptyPaperReady({ paperName }) {
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "center" }}>
         {suggestions.map((s, i) => (
-          <SuggestionChip key={i} text={s} />
+          <SuggestionChip key={i} text={s} onClick={onClick} />
         ))}
       </div>
     </div>
@@ -119,6 +120,14 @@ export default function App() {
   const [asking, setAsking] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [loadingPapers, setLoadingPapers] = useState(true)
+  const [names, setNames] = useState({})
+  const [listError, setListError] = useState(false)
+  const [chatKey] = useState(() => crypto.randomUUID())
+  const [session, setSession] = useState(() => crypto.randomUUID())
+  const [clearing, setClearing] = useState(false)
+  const busy = asking || uploading || clearing
+  const headers = { "X-Chat-Key": chatKey }
+  const listVersion = useRef(0)
   const fileRef = useRef()
   const bottomRef = useRef()
 
@@ -128,87 +137,88 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [messages, asking])
 
-  async function fetchPapers() {
-    setLoadingPapers(true)
-    try {
-      const res = await axios.get(`${API}/papers`)
-      setPapers(res.data.papers)
-    } catch (e) { }
-    setLoadingPapers(false)
+  function label(id) {
+    return names[id] ? names[id] + " · " + id.slice(0, 8) : id
   }
 
-  /*async function uploadPaper(file) {
-    if (!file || !file.name.endsWith(".pdf")) {
-      showToast(`"${res.data.filename}" ingested successfully!`, "success")
+  function selectPaper(id) {
+    setSession(crypto.randomUUID())
+    setSelectedPaper(id)
+    setMessages([])
+    setQuestion("")
+  }
+
+  async function clearChat() {
+    setClearing(true)
+    try {
+      await axios.delete(API + "/chat/" + session, { headers, timeout: 30000 })
+      selectPaper(selectedPaper)
+    } catch {
+      showToast("Chat could not be cleared. Please retry.", "error")
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  async function fetchPapers() {
+    const version = ++listVersion.current
+    setLoadingPapers(true)
+    try {
+      const res = await axios.get(API + "/papers", { timeout: 45000 })
+      if (version !== listVersion.current) return
+      setPapers(res.data.papers)
+      setNames(res.data.names || {})
+      setListError(false)
+    } catch {
+      if (version === listVersion.current) setListError(true)
+    } finally {
+      if (version === listVersion.current) setLoadingPapers(false)
+    }
+  }
+
+  async function uploadPaper(file) {
+    if (busy || !file) return
+    if (!file.name.toLowerCase().endsWith(".pdf") || file.size > 15 * 1024 * 1024) {
+      showToast("Choose a PDF up to 15 MiB.", "error")
       return
     }
     setUploading(true)
     const form = new FormData()
     form.append("file", file)
     try {
-      const res = await axios.post(`${API}/ingest`, form)
+      const { data } = await axios.post(API + "/ingest", form, { timeout: 120000 })
       await fetchPapers()
-      setSelectedPaper(res.data.paper_id)
-      setMessages([{
-        role: "system",
-        text: `✓ "${res.data.filename}" ingested successfully.`
-      }])
-    } catch (e) {
-      showToast("Upload failed. Make sure the backend is running.", "error")
-    }
-    setUploading(false)
-  }*/
-
-    async function uploadPaper(file) {
-      if (!file || !file.name.endsWith(".pdf")) {
-        showToast("Please upload a PDF file.", "error")
-        return
-      }
-      setUploading(true)
-      const form = new FormData()
-      form.append("file", file)
-      try {
-        const res = await axios.post(`${API}/ingest`, form, {
-          headers: { "Content-Type": "multipart/form-data" }
-        })
-        await fetchPapers()
-        setSelectedPaper(res.data.paper_id)
-        showToast(`"${res.data.filename}" ingested successfully!`, "success")
-        setMessages([{
-          role: "system",
-          text: `✓ "${res.data.filename}" ingested. Start asking questions.`
-        }])
-      } catch (e) {
-        console.error("Upload error:", e)
-        showToast(e?.response?.data?.detail || "Upload failed.", "error")
-      }
+      selectPaper(data.paper_id)
+      showToast(data.filename + " indexed successfully")
+    } catch (error) {
+      const detail = error.response?.data?.detail
+      showToast(typeof detail === "string" ? detail : "Upload failed. Please retry.", "error")
+    } finally {
       setUploading(false)
     }
+  }
 
   async function sendQuestion(q) {
     const text = (q || question).trim()
-    if (!text || !selectedPaper || asking) return
+    if (!text || !selectedPaper || busy) return
     setQuestion("")
     setMessages(prev => [...prev, { role: "user", text }])
     setAsking(true)
     try {
-      const res = await axios.post(`${API}/ask`, {
-        question: text,
-        paper_id: selectedPaper
-      })
+      const { data } = await axios.post(API + "/ask", {
+        question: text, paper_id: selectedPaper, session_id: session
+      }, { headers, timeout: 60000 })
+      if (data.paper_id !== selectedPaper) throw new Error("Unexpected paper")
       setMessages(prev => [...prev, {
-        role: "agent",
-        text: res.data.answer,
-        pages: res.data.pages_searched
+        role: "agent", text: data.answer, pages: data.pages_searched
       }])
-    } catch (e) {
-      setMessages(prev => [...prev, {
-        role: "agent",
-        text: "Something went wrong. Please try again.",
-        pages: []
-      }])
+    } catch {
+      setQuestion(text)
+      setMessages(prev => prev.slice(0, -1))
+      showToast("Question failed. Please retry.", "error")
+    } finally {
+      setAsking(false)
     }
-    setAsking(false)
   }
 
   function handleDrop(e) {
@@ -258,7 +268,7 @@ export default function App() {
 
           {/* Upload */}
           <div
-            onClick={() => !uploading && fileRef.current.click()}
+            onClick={() => !busy && fileRef.current.click()}
             onDragOver={e => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
@@ -292,7 +302,7 @@ export default function App() {
           </div>
           <input
             ref={fileRef} type="file" accept=".pdf" style={{ display: "none" }}
-            onChange={e => uploadPaper(e.target.files[0])}
+            onChange={e => { uploadPaper(e.target.files[0]); e.target.value = "" }}
           />
 
           {/* Papers list */}
@@ -312,6 +322,8 @@ export default function App() {
                   backgroundSize: "200% 100%", animation: "shimmer 1.4s infinite"
                 }} />
               ))
+            ) : listError ? (
+              <button onClick={fetchPapers}>Could not load papers. Retry</button>
             ) : papers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 16 }}>
                 No papers yet
@@ -320,7 +332,7 @@ export default function App() {
               papers.map(p => (
                 <div
                   key={p}
-                  onClick={() => { setSelectedPaper(p); setMessages([]) }}
+                  onClick={() => !busy && p !== selectedPaper && selectPaper(p)}
                   style={{
                     padding: "8px 10px", borderRadius: 8, cursor: "pointer",
                     fontSize: 13, fontWeight: selectedPaper === p ? 600 : 400,
@@ -329,7 +341,7 @@ export default function App() {
                     border: selectedPaper === p ? "1px solid #c7c3ff" : "1px solid transparent",
                     transition: "all 0.15s", wordBreak: "break-all"
                   }}>
-                  📄 {p}
+                  📄 {label(p)}
                 </div>
               ))
             )}
@@ -347,7 +359,7 @@ export default function App() {
           }}>
             <div>
               <div style={{ fontWeight: 600, fontSize: 15 }}>
-                {selectedPaper ? `📄 ${selectedPaper}` : "Select a paper"}
+                {selectedPaper ? `📄 ${label(selectedPaper)}` : "Select a paper"}
               </div>
               <div style={{ fontSize: 12, color: "#888" }}>
                 {selectedPaper
@@ -357,7 +369,7 @@ export default function App() {
             </div>
             {selectedPaper && messages.length > 0 && (
               <button
-                onClick={() => setMessages([])}
+                disabled={busy} onClick={clearChat}
                 style={{
                   fontSize: 12, color: "#888", background: "none",
                   border: "1px solid #e8e8e8", borderRadius: 8,
@@ -376,7 +388,7 @@ export default function App() {
             {messages.length === 0 && !selectedPaper && <EmptyNoPaper />}
             {messages.length === 0 && selectedPaper && (
               <EmptyPaperReady
-                paperName={selectedPaper}
+                paperName={label(selectedPaper)}
                 onClick={text => sendQuestion(text)}
               />
             )}
@@ -443,7 +455,7 @@ export default function App() {
             borderTop: "1px solid #e8e8e8",
             display: "flex", gap: 10, alignItems: "flex-end"
           }}>
-            <textarea
+            <textarea maxLength={4000}
               value={question}
               onChange={e => setQuestion(e.target.value)}
               onKeyDown={e => {
@@ -455,7 +467,7 @@ export default function App() {
               placeholder={selectedPaper
                 ? "Ask a question about this paper... (Enter to send)"
                 : "Select a paper first"}
-              disabled={!selectedPaper || asking}
+              disabled={!selectedPaper || busy}
               rows={1}
               style={{
                 flex: 1, padding: "10px 14px", borderRadius: 10,
@@ -467,11 +479,11 @@ export default function App() {
             />
             <button
               onClick={() => sendQuestion()}
-              disabled={!selectedPaper || asking || !question.trim()}
+              disabled={!selectedPaper || busy || !question.trim()}
               style={{
                 padding: "10px 20px", borderRadius: 10, border: "none",
-                background: (!selectedPaper || asking || !question.trim()) ? "#e0e0e0" : "#4f46e5",
-                color: (!selectedPaper || asking || !question.trim()) ? "#aaa" : "#fff",
+                background: (!selectedPaper || busy || !question.trim()) ? "#e0e0e0" : "#4f46e5",
+                color: (!selectedPaper || busy || !question.trim()) ? "#aaa" : "#fff",
                 fontWeight: 600, fontSize: 14, cursor: "pointer", transition: "all 0.2s"
               }}>
               {asking ? "..." : "Ask"}

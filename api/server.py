@@ -1,11 +1,15 @@
 import os
-import traceback
-from typing import Optional
+import logging
+from collections import OrderedDict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import monotonic
+from typing import Annotated
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, UUID4
 
 load_dotenv()
 
@@ -21,13 +25,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-chat_histories: dict = {}
+logger = logging.getLogger(__name__)
+# A random per-tab capability scopes all conversation IDs. Never log this header.
+ChatKey = Annotated[UUID4 | None, Header(alias="X-Chat-Key")]
+chat_histories = OrderedDict()
+MAX_CHATS = 256
+CHAT_TTL = 3600
+
+
+def expire_chats():
+    cutoff = monotonic() - CHAT_TTL
+    while chat_histories and next(iter(chat_histories.values()))[0] < cutoff:
+        chat_histories.popitem(last=False)
 
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(max_length=4000)
     paper_id: str
-    session_id: Optional[str] = None
+    session_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AskResponse(BaseModel):
@@ -52,17 +67,33 @@ async def ingest_endpoint(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    from core.ingest import ingest_paper
+    from core.ingest import MAX_BYTES, InvalidPDF, ingest_paper
 
-    save_path = f"papers/{os.path.basename(file.filename)}"
-    with open(save_path, "wb") as f:
-        content = await file.read()
-        f.write(content)
-
+    if file.size is not None and file.size > MAX_BYTES:
+        raise HTTPException(413, "PDF exceeds 15 MiB.")
+    filename = Path(file.filename).name
+    path = None
     try:
-        paper_id = ingest_paper(save_path)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        with NamedTemporaryFile(dir="papers", suffix=".pdf", delete=False) as tmp:
+            path = Path(tmp.name)
+            size = 0
+            while block := await file.read(1024 * 1024):
+                size += len(block)
+                if size > MAX_BYTES:
+                    raise HTTPException(413, "PDF exceeds 15 MiB.")
+                tmp.write(block)
+        paper_id = ingest_paper(str(path), source=filename)
+        path.replace(Path("papers") / f"{paper_id}.pdf")
+    except InvalidPDF as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Ingestion failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not index PDF. Check storage and embedding service.") from exc
+    finally:
+        if path:
+            path.unlink(missing_ok=True)
 
     return {
         "message": "Paper ingested successfully.",
@@ -72,7 +103,7 @@ async def ingest_endpoint(file: UploadFile = File(...)):
 
 
 @app.post("/ask", response_model=AskResponse)
-async def ask_endpoint(request: AskRequest):
+async def ask_endpoint(request: AskRequest, chat_key: ChatKey = None):
     """Ask a question about an ingested paper."""
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
@@ -81,23 +112,21 @@ async def ask_endpoint(request: AskRequest):
 
     from core.agent import ask
 
-    session_key = request.session_id or request.paper_id
-    history = chat_histories.get(session_key, [])
-
+    expire_chats()
+    key = (chat_key, request.session_id, request.paper_id)
+    history = chat_histories.get(key, (None, []))[1]
     try:
-        result = ask(
-            question=request.question,
-            paper_id=request.paper_id,
-            chat_history=history,
-        )
-    except Exception as e:
-        print("========== /ask ERROR ==========")
-        print(f"Error: {e}")
-        traceback.print_exc()
-        print("================================")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        result = ask(request.question, request.paper_id, chat_history=history)
+    except Exception as exc:
+        logger.error("Question failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not answer. Check embedding and model services.") from exc
 
-    chat_histories[session_key] = result["chat_history"]
+    # Legacy callers without a private key get stateless answers.
+    if chat_key and request.session_id:
+        chat_histories[key] = (monotonic(), result["chat_history"])
+        chat_histories.move_to_end(key)
+        if len(chat_histories) > MAX_CHATS:
+            chat_histories.popitem(last=False)
 
     return AskResponse(
         answer=result["answer"],
@@ -109,15 +138,17 @@ async def ask_endpoint(request: AskRequest):
 @app.get("/papers")
 def list_papers():
     """List all ingested papers."""
-    from core.retriever import list_ingested_papers
+    from core.retriever import paper_catalog
 
-    papers = list_ingested_papers()
-    return {"papers": papers, "count": len(papers)}
+    names = paper_catalog()
+    return {"papers": sorted(names), "count": len(names), "names": names}
 
 
 @app.delete("/chat/{session_id}")
-def clear_chat(session_id: str):
-    """Clear chat history for a session."""
-    if session_id in chat_histories:
-        del chat_histories[session_id]
+async def clear_chat(session_id: str, chat_key: ChatKey = None):
+    if not chat_key:
+        raise HTTPException(403, "Chat key required.")
+    for key in list(chat_histories):
+        if key[:2] == (chat_key, session_id):
+            del chat_histories[key]
     return {"message": "Chat history cleared."}

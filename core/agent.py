@@ -1,7 +1,6 @@
-from typing import TypedDict, Annotated
+from typing import Any, TypedDict, Annotated
 from langgraph.graph import StateGraph, END
 from langchain_groq import ChatGroq
-from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage
 from core.retriever import retrieve_chunks, format_context
 from prompts.qa_prompt import QA_PROMPT
@@ -11,7 +10,7 @@ import operator
 
 load_dotenv()
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MAX_HISTORY_MESSAGES = 20  # Ten complete question/answer pairs
 
 
 # ── State schema ──────────────────────────────────────────────────────────────
@@ -44,7 +43,7 @@ def get_llm():
 
 # ── Nodes ─────────────────────────────────────────────────────────────────────
 
-def retrieve_node(state: AgentState) -> AgentState:
+def retrieve_node(state: AgentState) -> dict[str, Any]:
     """Fetch relevant chunks from ChromaDB."""
     chunks = retrieve_chunks(
         question=state["question"],
@@ -53,14 +52,13 @@ def retrieve_node(state: AgentState) -> AgentState:
     )
     context, pages = format_context(chunks)
     return {
-        **state,
         "retrieved_chunks": chunks,
         "context": context,
         "pages_searched": pages
     }
 
 
-def answer_node(state: AgentState) -> AgentState:
+def answer_node(state: AgentState) -> dict[str, Any]:
     """Generate a grounded answer using retrieved context."""
     # Build prompt
     prompt_text = QA_PROMPT.format(
@@ -80,7 +78,6 @@ def answer_node(state: AgentState) -> AgentState:
     ]
 
     return {
-        **state,
         "answer": answer,
         "chat_history": new_history
     }
@@ -93,9 +90,8 @@ def confidence_check_node(state: AgentState) -> str:
     return "answer"
 
 
-def fallback_node(state: AgentState) -> AgentState:
+def fallback_node(state: AgentState) -> dict[str, Any]:
     return {
-        **state,
         "answer": "Could not find any relevant sections in the paper for your question. Try rephrasing or check that the paper was ingested correctly."
     }
 
@@ -150,10 +146,10 @@ def ask(question: str, paper_id: str = None, chat_history: list = None) -> dict:
         "context": "",
         "pages_searched": [],
         "answer": "",
-        "chat_history": chat_history or []
+        "chat_history": (chat_history or [])[-MAX_HISTORY_MESSAGES:]
     })
     return {
         "answer": result["answer"],
         "pages_searched": result["pages_searched"],
-        "chat_history": result["chat_history"]
+        "chat_history": result["chat_history"][-MAX_HISTORY_MESSAGES:]
     }
