@@ -4,7 +4,7 @@ from time import monotonic
 
 from starlette.responses import JSONResponse
 
-from core.limits import MAX_BYTES
+from core.config import MAX_BYTES
 
 # Per peer and across the entire instance, per minute.
 LIMITS = {"/ingest": (6, 20), "/ask": (30, 120), "/papers": (60, 300)}

@@ -7,3 +7,8 @@ db/
 papers/
 frontend/node_modules
 _hf_master_check
+
+.env.*
+**/.env*
+data/
+frontend/dist/

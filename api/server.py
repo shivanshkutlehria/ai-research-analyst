@@ -1,4 +1,5 @@
-import os
+import json
+from uuid import uuid4
 import logging
 from collections import OrderedDict
 from pathlib import Path
@@ -9,22 +10,50 @@ from typing import Annotated
 from api.limits import guard
 from core import library
 from api.work import ingestion, questions
-from dotenv import load_dotenv
+from core import config
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi import FastAPI, UploadFile, File, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, UUID4
 
-load_dotenv()
-
-os.makedirs("papers", exist_ok=True)
-os.makedirs("db", exist_ok=True)
+config.prepare_storage()
 
 app = FastAPI(title="AI Research Analyst API")
 
 app.middleware("http")(guard)
+
+
+@app.middleware("http")
+async def observe(request, call_next):
+    started = monotonic()
+    request_id = uuid4().hex
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        logger.error("Unhandled %s request_id=%s", type(exc).__name__, request_id)
+        response = JSONResponse({"detail": "Internal service error."}, 500)
+    response.headers["X-Request-ID"] = request_id
+    route = request.scope.get("route")
+    logging.getLogger("uvicorn.error").info(json.dumps({
+        "request_id": request_id, "method": request.method,
+        "route": getattr(route, "path", "unmatched"), "status": response.status_code,
+        "duration_ms": round((monotonic() - started) * 1000, 1),
+    }))
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # FastAPI's default errors can echo credentials and submitted values.
+    return JSONResponse({"detail": "Invalid request fields or access keys."}, 422)
+
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
+    allow_origins=config.ORIGINS,
+    expose_headers=["X-Request-ID", "Retry-After"],
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "X-Chat-Key", "X-Library-Key"],
 )
@@ -47,7 +76,7 @@ def expire_chats():
 
 class AskRequest(BaseModel):
     question: str = Field(max_length=4000)
-    paper_id: str
+    paper_id: str = Field(max_length=256)
     session_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -67,13 +96,33 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/ready")
+def readiness():
+    """Check local dependencies without sending billable provider requests."""
+    if not config.providers_configured():
+        raise HTTPException(503, "Provider configuration incomplete.")
+    try:
+        from core.storage import get_client
+
+        for directory in (config.DB_DIR, config.PAPERS_DIR):
+            with NamedTemporaryFile(dir=directory):
+                pass
+        with library.catalog() as db:
+            db.execute("SELECT id FROM papers LIMIT 1")
+        get_client().heartbeat()
+    except Exception as exc:
+        logger.error("Readiness failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Storage unavailable.") from exc
+    return {"status": "ready"}
+
+
 @app.post("/ingest")
 async def ingest_endpoint(library_key: LibraryKey, file: UploadFile = File(...)):
     """Upload a PDF and ingest it into the vector database."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    from core.limits import MAX_BYTES
+    from core.config import MAX_BYTES
 
     if file.size is not None and file.size > MAX_BYTES:
         raise HTTPException(413, "PDF exceeds 15 MiB.")
@@ -88,11 +137,11 @@ def index_upload(data, filename, owner):
 
     path = None
     try:
-        with NamedTemporaryFile(dir="papers", suffix=".pdf", delete=False) as tmp:
+        with NamedTemporaryFile(dir=config.PAPERS_DIR, suffix=".pdf", delete=False) as tmp:
             path = Path(tmp.name)
             tmp.write(data)
         paper_id = ingest_paper(str(path), source=filename)
-        path.replace(Path("papers") / f"{paper_id}.pdf")
+        path.replace(config.PAPERS_DIR / f"{paper_id}.pdf")
         library.register(owner, paper_id, filename)
     except InvalidPDF as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -171,9 +220,10 @@ def list_papers(library_key: LibraryKey):
 async def clear_chat(session_id: str, library_key: LibraryKey, chat_key: ChatKey = None):
     if not chat_key:
         raise HTTPException(403, "Chat key required.")
-    if any(key[:3] == (library.owner_id(library_key), chat_key, session_id) for key in in_flight):
+    scope = (library.owner_id(library_key), chat_key, session_id)
+    if any(key[:3] == scope for key in in_flight):
         raise HTTPException(409, "Conversation is busy.")
     for key in list(chat_histories):
-        if key[:3] == (library.owner_id(library_key), chat_key, session_id):
+        if key[:3] == scope:
             del chat_histories[key]
     return {"message": "Chat history cleared."}

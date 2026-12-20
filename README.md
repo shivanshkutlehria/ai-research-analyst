@@ -9,6 +9,8 @@ pinned: false
 ---
 # Academic Paper Q&A Agent
 
+See [Milestone 2 setup and API access](MILESTONE-2.md) for current configuration, browser library keys and deployment requirements.
+
 A stateful AI Research Assistant designed to navigate complex academic literature and extract precise insights. Utilizing a layout-aware Retrieval-Augmented Generation (RAG) pipeline, the agent delivers grounded, hallucination-free answers backed by page-level citations.
 
 ## Features

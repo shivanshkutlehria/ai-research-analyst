@@ -1,5 +1,6 @@
 """Only completed, explicitly registered uploads are visible to API clients."""
 import sqlite3
+from core import config
 from contextlib import closing, contextmanager
 from hashlib import sha256
 
@@ -10,7 +11,7 @@ def owner_id(key):
 
 @contextmanager
 def catalog():
-    with closing(sqlite3.connect("db/library.sqlite3", timeout=3)) as db, db:
+    with closing(sqlite3.connect(config.DB_DIR / "library.sqlite3", timeout=3)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS papers (
             owner TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL,
             PRIMARY KEY(owner, id)

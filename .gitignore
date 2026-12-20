@@ -13,3 +13,6 @@ wheels/
 .env
 db/
 papers/
+.env.*
+!.env.example
+data/

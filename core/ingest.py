@@ -1,13 +1,13 @@
 import hashlib
 from pathlib import Path
 import fitz  # pymupdf
-from langchain_core.documents import Document  
-from langchain_text_splitters import RecursiveCharacterTextSplitter  
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from core.embeddings import TimedEmbeddings as GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
 from dotenv import load_dotenv
 from core.storage import get_client
-from core.limits import MAX_BYTES
+from core.config import MAX_BYTES, MAX_CHARACTERS, MAX_CHUNKS, MAX_PAGES
 
 load_dotenv()
 
@@ -31,14 +31,18 @@ def extract_text_from_pdf(pdf_path: str, source: str | None = None) -> list[Docu
         raise InvalidPDF("Expected a PDF file.")
     paper_id = hashlib.sha256(data).hexdigest()
     docs = []
+    characters = 0
     try:
         with fitz.open(stream=data, filetype="pdf") as pdf:
             if not pdf.is_pdf or pdf.needs_pass:
                 raise InvalidPDF("Please upload an unencrypted PDF.")
-            if len(pdf) > 300:
+            if len(pdf) > MAX_PAGES:
                 raise InvalidPDF("PDF exceeds 300 pages.")
             for number, page in enumerate(pdf, start=1):
                 text = page.get_text("text").strip()
+                characters += len(text)
+                if characters > MAX_CHARACTERS:
+                    raise InvalidPDF("PDF contains too much text. Split the document.")
                 if text:
                     docs.append(Document(page_content=text, metadata={
                         "page": number, "source": source or path.name, "paper_id": paper_id
@@ -58,7 +62,8 @@ def chunk_documents(docs: list[Document]) -> list[Document]:
         separators=["\n\n", "\n", ". ", " "]
     )
     chunks = splitter.split_documents(docs)
-    print(f"Split into {len(chunks)} chunks")
+    if len(chunks) > MAX_CHUNKS:
+        raise InvalidPDF("PDF produces too many chunks. Split the document.")
     return chunks
 
 

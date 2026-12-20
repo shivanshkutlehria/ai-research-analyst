@@ -4,13 +4,13 @@ from threading import Lock
 
 import chromadb
 
-DB_DIR = "./db"
+from core import config
 _lock = Lock()
 _clients = {}
 
 
 def get_client():
-    path = str(Path(DB_DIR).resolve())
+    path = str(Path(config.DB_DIR).resolve())
     with _lock:
         if path not in _clients:
             _clients[path] = chromadb.PersistentClient(path=path)

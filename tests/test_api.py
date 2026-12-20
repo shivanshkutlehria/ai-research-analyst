@@ -11,7 +11,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.messages import AIMessage
 
 from api import limits, server
-from core import agent, ingest, retriever, storage
+from core import agent, config, ingest, retriever, storage
 
 
 def pdf(text):
@@ -35,6 +35,8 @@ class ApiTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(chdir(directory))
+        self.enterContext(patch.object(config, "DB_DIR", Path(directory) / "db"))
+        self.enterContext(patch.object(config, "PAPERS_DIR", Path(directory) / "papers"))
         Path("papers").mkdir()
         Path("db").mkdir()
         for queue in limits.events.values():
@@ -66,7 +68,7 @@ class ApiTests(unittest.TestCase):
         for data in (b"", b"bad", b"%PDF-broken", pdf("")):
             self.assertEqual(self.upload(data).status_code, 422)
         self.assertEqual(self.upload(b"bad", "paper.txt").status_code, 400)
-        with patch("core.limits.MAX_BYTES", 10):
+        with patch("core.config.MAX_BYTES", 10):
             self.assertEqual(self.upload(pdf("test")).status_code, 413)
         self.assertFalse(list(Path("papers").iterdir()))
 
@@ -150,3 +152,40 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 429)
             self.assertIn("Retry-After", response.headers)
             self.assertEqual(self.client.get("/health").status_code, 200)
+
+    def test_readiness_and_error_redaction(self):
+        import os
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/health").status_code, 200)
+        with patch.dict(os.environ, GOOGLE_API_KEY="dummy", GROQ_API_KEY="dummy"):
+            self.assertEqual(self.client.get("/ready").status_code, 200)
+            with patch("core.storage.get_client", side_effect=RuntimeError("private")):
+                failed = self.client.get("/ready")
+                self.assertEqual(failed.status_code, 503)
+                self.assertNotIn("private", failed.text)
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            response = self.client.get("/papers", headers={"X-Library-Key": "sensitive"})
+        self.assertEqual(response.status_code, 422)
+        self.assertIn(response.headers["X-Request-ID"], str(logs.output))
+        self.assertNotIn("sensitive", response.text + str(logs.output))
+
+    def test_browser_origins(self):
+        from core.config import ORIGINS
+        for origin in (ORIGINS[0], "https://untrusted.invalid"):
+            response = self.client.options("/ask", headers={
+                "Origin": origin, "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "X-Library-Key,X-Chat-Key,Content-Type"})
+            self.assertEqual(response.status_code, 200 if origin in ORIGINS else 400)
+
+    def test_embedded_http_client_gets_timeout(self):
+        import httpx
+        from core.embeddings import TimedEmbeddings
+
+        def mock_google(client, request, **kwargs):
+            self.assertEqual(request.extensions["timeout"]["read"], 15)
+            return httpx.Response(200, request=request, json={"embeddings": [{"values": [0.1, 0.2]}]})
+
+        with patch.object(httpx.Client, "send", mock_google):
+            embeddings = TimedEmbeddings(model="gemini-embedding-001", api_key="dummy")
+            self.assertEqual(embeddings.embed_query("sample"), [0.1, 0.2])
