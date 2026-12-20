@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 from time import monotonic
 from typing import Annotated
 
+from api.work import ingestion, questions
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 # A random per-tab capability scopes all conversation IDs. Never log this header.
 ChatKey = Annotated[UUID4 | None, Header(alias="X-Chat-Key")]
 chat_histories = OrderedDict()
+in_flight = set()
 MAX_CHATS = 256
 CHAT_TTL = 3600
 
@@ -57,7 +59,7 @@ def root():
 
 
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
 
 
@@ -67,21 +69,24 @@ async def ingest_endpoint(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
-    from core.ingest import MAX_BYTES, InvalidPDF, ingest_paper
+    from core.limits import MAX_BYTES
 
     if file.size is not None and file.size > MAX_BYTES:
         raise HTTPException(413, "PDF exceeds 15 MiB.")
-    filename = Path(file.filename).name
+    data = await file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "PDF exceeds 15 MiB.")
+    return await ingestion.run(index_upload, data, Path(file.filename).name)
+
+
+def index_upload(data, filename):
+    from core.ingest import InvalidPDF, ingest_paper
+
     path = None
     try:
         with NamedTemporaryFile(dir="papers", suffix=".pdf", delete=False) as tmp:
             path = Path(tmp.name)
-            size = 0
-            while block := await file.read(1024 * 1024):
-                size += len(block)
-                if size > MAX_BYTES:
-                    raise HTTPException(413, "PDF exceeds 15 MiB.")
-                tmp.write(block)
+            tmp.write(data)
         paper_id = ingest_paper(str(path), source=filename)
         path.replace(Path("papers") / f"{paper_id}.pdf")
     except InvalidPDF as exc:
@@ -98,8 +103,13 @@ async def ingest_endpoint(file: UploadFile = File(...)):
     return {
         "message": "Paper ingested successfully.",
         "paper_id": paper_id,
-        "filename": file.filename,
+        "filename": filename,
     }
+
+
+def answer(question, paper_id, history):
+    from core.agent import ask
+    return ask(question, paper_id, chat_history=history)
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -110,16 +120,24 @@ async def ask_endpoint(request: AskRequest, chat_key: ChatKey = None):
     if not request.paper_id.strip():
         raise HTTPException(status_code=400, detail="paper_id is required.")
 
-    from core.agent import ask
 
     expire_chats()
     key = (chat_key, request.session_id, request.paper_id)
+    if chat_key and request.session_id and key in in_flight:
+        raise HTTPException(409, "Conversation is busy.")
+    if chat_key and request.session_id:
+        in_flight.add(key)
     history = chat_histories.get(key, (None, []))[1]
     try:
-        result = ask(request.question, request.paper_id, chat_history=history)
+        result = await questions.run(answer, request.question, request.paper_id, history)
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Question failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Could not answer. Check embedding and model services.") from exc
+
+    finally:
+        in_flight.discard(key)
 
     # Legacy callers without a private key get stateless answers.
     if chat_key and request.session_id:
@@ -148,6 +166,8 @@ def list_papers():
 async def clear_chat(session_id: str, chat_key: ChatKey = None):
     if not chat_key:
         raise HTTPException(403, "Chat key required.")
+    if any(key[:2] == (chat_key, session_id) for key in in_flight):
+        raise HTTPException(409, "Conversation is busy.")
     for key in list(chat_histories):
         if key[:2] == (chat_key, session_id):
             del chat_histories[key]

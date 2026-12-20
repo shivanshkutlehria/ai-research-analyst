@@ -3,10 +3,11 @@ from pathlib import Path
 import fitz  # pymupdf
 from langchain_core.documents import Document  
 from langchain_text_splitters import RecursiveCharacterTextSplitter  
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from core.embeddings import TimedEmbeddings as GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
 from dotenv import load_dotenv
 from core.storage import get_client
+from core.limits import MAX_BYTES
 
 load_dotenv()
 
@@ -14,7 +15,6 @@ CHUNK_SIZE = 800
 CHUNK_OVERLAP = 100
 
 
-MAX_BYTES = 15 * 1024 * 1024
 
 
 class InvalidPDF(ValueError):

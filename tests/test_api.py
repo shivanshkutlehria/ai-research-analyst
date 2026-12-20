@@ -63,7 +63,7 @@ class ApiTests(unittest.TestCase):
         for data in (b"", b"bad", b"%PDF-broken", pdf("")):
             self.assertEqual(self.upload(data).status_code, 422)
         self.assertEqual(self.upload(b"bad", "paper.txt").status_code, 400)
-        with patch.object(ingest, "MAX_BYTES", 10):
+        with patch("core.limits.MAX_BYTES", 10):
             self.assertEqual(self.upload(pdf("test")).status_code, 413)
         self.assertFalse(list(Path("papers").iterdir()))
 
@@ -89,3 +89,39 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(ask({}), 1)
         self.assertEqual(ask({}), 1)
         self.assertEqual(self.client.delete("/chat/shared").status_code, 403)
+
+    def test_health_and_backpressure_during_inference(self):
+        from threading import Event, Thread
+
+        started, release = Event(), Event()
+
+        def slow(*args, **kwargs):
+            started.set()
+            release.wait(4)
+            return dict(answer="ok", pages_searched=[1], chat_history=[])
+
+        headers = {"X-Chat-Key": str(uuid4())}
+        paper = self.upload(pdf("sample")).json()["paper_id"]
+        body = dict(paper_id=paper, session_id="session", question="test")
+        with patch.object(agent, "ask", slow):
+            thread = Thread(target=self.client.post, args=("/ask",),
+                            kwargs=dict(json=body, headers=headers))
+            thread.start()
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.client.get("/health").status_code, 200)
+                self.assertEqual(self.client.post("/ask", json=body, headers=headers).status_code, 409)
+                self.assertEqual(self.client.delete("/chat/session", headers=headers).status_code, 409)
+            finally:
+                release.set()
+                thread.join()
+
+    def test_timeout_and_embedding_budget(self):
+        from core.embeddings import TimedEmbeddings
+
+        config = TimedEmbeddings.model_construct(task_type="RETRIEVAL_QUERY")._build_config()
+        self.assertEqual(config.http_options.timeout, 15000)
+        with patch.object(agent, "ask", side_effect=TimeoutError):
+            key = self.upload(pdf("sample")).json()["paper_id"]
+            result = self.client.post("/ask", json={"question": "q", "paper_id": key})
+            self.assertEqual(result.status_code, 504)

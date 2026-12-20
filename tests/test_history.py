@@ -24,3 +24,23 @@ class HistoryTests(unittest.TestCase):
         history = [HumanMessage(content="question"), AIMessage(content="answer")]
         result = agent.ask("missing", "paper", history)
         self.assertEqual(history, result["chat_history"])
+
+
+class WorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deadline_does_not_free_capacity_early(self):
+        from threading import Event
+        from fastapi import HTTPException
+        from api.work import Workers
+
+        stop = Event()
+        workers = Workers(1, 0.05)
+        try:
+            with self.assertRaises(HTTPException) as deadline:
+                await workers.run(stop.wait, 3)
+            self.assertEqual(deadline.exception.status_code, 504)
+            with self.assertRaises(HTTPException) as busy:
+                await workers.run(stop.wait, 3)
+            self.assertEqual(busy.exception.status_code, 503)
+        finally:
+            stop.set()
+            workers.pool.shutdown()

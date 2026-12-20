@@ -37,6 +37,7 @@ def get_llm():
         _llm = ChatGroq(
             model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
             temperature=0,
+            timeout=25, max_retries=0,
         )
     return _llm
 
