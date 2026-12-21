@@ -1,4 +1,6 @@
 import tempfile
+import os
+import httpx
 import unittest
 from contextlib import chdir
 from pathlib import Path
@@ -47,7 +49,17 @@ class ApiTests(unittest.TestCase):
         self.model = self.enterContext(patch.object(agent, "get_llm")).return_value
         self.model.invoke.return_value = AIMessage(content="test answer")
         self.enterContext(patch.dict(server.chat_histories, clear=True))
-        self.client = self.enterContext(TestClient(server.app, headers={"X-Library-Key": str(uuid4())}))
+        self.enterContext(patch.dict(os.environ, SUPABASE_URL="https://test.supabase.co",
+                                     SUPABASE_PUBLISHABLE_KEY="sb_publishable_test"))
+
+        def verify(url, *, headers):
+            self.assertEqual(url, "https://test.supabase.co/auth/v1/user")
+            self.assertEqual(headers["apikey"], "sb_publishable_test")
+            return httpx.Response(200, request=httpx.Request("GET", url), json={
+                "id": headers["Authorization"].split()[1], "app_metadata": {"provider": "google"}})
+
+        self.verify = self.enterContext(patch("api.auth.httpx.AsyncClient.get", side_effect=verify))
+        self.client = self.enterContext(TestClient(server.app, headers={"Authorization": "Bearer " + str(uuid4())}))
 
     def upload(self, data, name="paper.PDF"):
         return self.client.post("/ingest", files={"file": (name, data)})
@@ -69,7 +81,7 @@ class ApiTests(unittest.TestCase):
         pid = self.upload(data).json()["paper_id"]
         other = self.upload(pdf("second study")).json()["paper_id"]
         url = "/papers/" + pid
-        second = {"X-Library-Key": str(uuid4())}
+        second = {"Authorization": "Bearer " + str(uuid4())}
         self.assertEqual(self.client.delete(url, headers=second).status_code, 404)
         self.client.post("/ingest", headers=second, files={"file": ("shared.pdf", data)}).raise_for_status()
         self.client.delete(url).raise_for_status()
@@ -149,7 +161,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(result.status_code, 504)
 
     def test_library_access_requires_upload(self):
-        other = {"X-Library-Key": str(uuid4())}
+        other = {"Authorization": "Bearer " + str(uuid4())}
         data = pdf("private")
         key = self.upload(data).json()["paper_id"]
         self.assertEqual(self.client.get("/papers", headers=other).json()["papers"], [])
@@ -159,13 +171,13 @@ class ApiTests(unittest.TestCase):
         self.client.post("/ingest", headers=other, files={"file": ("second.pdf", data)})
         self.assertEqual(self.client.get("/papers", headers=other).json()["names"], {key: "second.pdf"})
         self.assertEqual(self.client.get("/papers").json()["names"], {key: "paper.PDF"})
-        del self.client.headers["X-Library-Key"]
+        del self.client.headers["Authorization"]
         self.assertEqual(self.client.get("/papers").status_code, 401)
 
     def test_limits_apply_across_rotated_keys(self):
         with patch.dict(limits.LIMITS, {"/papers": (1, 5)}):
             self.assertEqual(self.client.get("/papers").status_code, 200)
-            response = self.client.get("/papers", headers={"X-Library-Key": str(uuid4())})
+            response = self.client.get("/papers", headers={"Authorization": "Bearer " + str(uuid4())})
             self.assertEqual(response.status_code, 429)
             self.assertIn("Retry-After", response.headers)
             self.assertEqual(self.client.get("/health").status_code, 200)
@@ -182,17 +194,37 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(failed.status_code, 503)
                 self.assertNotIn("private", failed.text)
         with self.assertLogs("uvicorn.error", level="INFO") as logs:
-            response = self.client.get("/papers", headers={"X-Library-Key": "sensitive"})
-        self.assertEqual(response.status_code, 422)
+            response = self.client.get("/papers", headers={"Authorization": "sensitive"})
+        self.assertEqual(response.status_code, 401)
         self.assertIn(response.headers["X-Request-ID"], str(logs.output))
         self.assertNotIn("sensitive", response.text + str(logs.output))
+
+    def test_google_user_survives_token_rotation(self):
+        user = {"id": str(uuid4()), "app_metadata": {"provider": "google"}}
+        self.verify.side_effect = None
+        self.verify.return_value = httpx.Response(200, request=httpx.Request("GET", "https://test.supabase.co"), json=user)
+        pid = self.upload(pdf("test")).json()["paper_id"]
+        self.client.headers["Authorization"] = "Bearer refreshed"
+        self.assertEqual(self.client.get("/papers").json()["papers"], [pid])
+        user["app_metadata"]["provider"] = "email"
+        self.verify.return_value = httpx.Response(200, request=httpx.Request("GET", "https://test.supabase.co"), json=user)
+        self.assertEqual(self.client.get("/papers").status_code, 401)
+
+    def test_auth_rejections(self):
+        self.verify.side_effect = None
+        self.verify.return_value = httpx.Response(401)
+        self.assertEqual(self.client.get("/papers").status_code, 401)
+        self.verify.side_effect = httpx.ReadTimeout("timeout")
+        self.assertEqual(self.client.get("/papers").status_code, 503)
+        del self.client.headers["Authorization"]
+        self.assertEqual(self.client.delete("/chat/session", headers={"X-Library-Key": str(uuid4())}).status_code, 401)
 
     def test_browser_origins(self):
         from core.config import ORIGINS
         for origin in (ORIGINS[0], "https://untrusted.invalid"):
             response = self.client.options("/ask", headers={
                 "Origin": origin, "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "X-Library-Key,X-Chat-Key,Content-Type"})
+                "Access-Control-Request-Headers": "Authorization,X-Chat-Key,Content-Type"})
             self.assertEqual(response.status_code, 200 if origin in ORIGINS else 400)
 
     def test_embedded_http_client_gets_timeout(self):

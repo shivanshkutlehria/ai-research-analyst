@@ -1,5 +1,7 @@
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
+from fastapi import Depends
+from api import auth
 import logging
 from collections import OrderedDict
 from pathlib import Path
@@ -55,12 +57,12 @@ app.add_middleware(
     allow_origins=config.ORIGINS,
     expose_headers=["X-Request-ID", "Retry-After"],
     allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["Content-Type", "X-Chat-Key", "X-Library-Key"],
+    allow_headers=["Content-Type", "X-Chat-Key", "Authorization"],
 )
 
 logger = logging.getLogger(__name__)
 # A random per-tab capability scopes all conversation IDs. Never log this header.
-LibraryKey = Annotated[UUID4, Header(alias="X-Library-Key")]
+UserId = Annotated[UUID, Depends(auth.current_user)]
 ChatKey = Annotated[UUID4 | None, Header(alias="X-Chat-Key")]
 chat_histories = OrderedDict()
 in_flight = set()
@@ -100,6 +102,7 @@ async def health():
 @app.get("/ready")
 def readiness():
     """Check local dependencies without sending billable provider requests."""
+    auth.settings()
     if not config.providers_configured():
         raise HTTPException(503, "Provider configuration incomplete.")
     try:
@@ -118,7 +121,7 @@ def readiness():
 
 
 @app.post("/ingest")
-async def ingest_endpoint(library_key: LibraryKey, file: UploadFile = File(...)):
+async def ingest_endpoint(user_id: UserId, file: UploadFile = File(...)):
     """Upload a PDF and ingest it into the vector database."""
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
@@ -130,7 +133,7 @@ async def ingest_endpoint(library_key: LibraryKey, file: UploadFile = File(...))
     data = await file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "PDF exceeds 15 MiB.")
-    return await ingestion.run(index_upload, data, Path(file.filename).name, library.owner_id(library_key))
+    return await ingestion.run(index_upload, data, Path(file.filename).name, library.owner_id(user_id))
 
 
 def index_upload(data, filename, owner):
@@ -170,7 +173,7 @@ def answer(question, paper_id, history, owner):
 
 
 @app.post("/ask", response_model=AskResponse)
-async def ask_endpoint(request: AskRequest, library_key: LibraryKey, chat_key: ChatKey = None):
+async def ask_endpoint(request: AskRequest, user_id: UserId, chat_key: ChatKey = None):
     """Ask a question about an ingested paper."""
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
@@ -179,7 +182,7 @@ async def ask_endpoint(request: AskRequest, library_key: LibraryKey, chat_key: C
 
 
     expire_chats()
-    owner = library.owner_id(library_key)
+    owner = library.owner_id(user_id)
     if (owner, request.paper_id) in deleting:
         raise HTTPException(409, "Paper is being deleted.")
     key = (owner, chat_key, request.session_id, request.paper_id)
@@ -214,16 +217,16 @@ async def ask_endpoint(request: AskRequest, library_key: LibraryKey, chat_key: C
 
 
 @app.get("/papers")
-def list_papers(library_key: LibraryKey):
-    names = library.names_for(library.owner_id(library_key))
+def list_papers(user_id: UserId):
+    names = library.names_for(library.owner_id(user_id))
     return {"papers": sorted(names), "count": len(names), "names": names}
 
 
 @app.delete("/chat/{session_id}")
-async def clear_chat(session_id: str, library_key: LibraryKey, chat_key: ChatKey = None):
+async def clear_chat(session_id: str, user_id: UserId, chat_key: ChatKey = None):
     if not chat_key:
         raise HTTPException(403, "Chat key required.")
-    scope = (library.owner_id(library_key), chat_key, session_id)
+    scope = (library.owner_id(user_id), chat_key, session_id)
     if any(key[:3] == scope for key in in_flight):
         raise HTTPException(409, "Conversation is busy.")
     for key in list(chat_histories):
@@ -233,8 +236,8 @@ async def clear_chat(session_id: str, library_key: LibraryKey, chat_key: ChatKey
 
 
 @app.delete("/papers/{paper_id}")
-async def delete_paper(paper_id: str, library_key: LibraryKey):
-    owner = library.owner_id(library_key)
+async def delete_paper(paper_id: str, user_id: UserId):
+    owner = library.owner_id(user_id)
     scope = (owner, paper_id)
     if scope in deleting or any((k[0], k[3]) == scope for k in in_flight):
         raise HTTPException(409, "Paper is busy. Retry shortly.")

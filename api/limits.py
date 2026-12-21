@@ -28,8 +28,8 @@ async def guard(request, call_next):
     if request.method == "DELETE" and path.startswith("/papers/"):
         path = "/papers"
     if path in LIMITS and request.method != "OPTIONS":
-        if not request.headers.get("X-Library-Key"):
-            return JSONResponse({"detail": "Library key required."}, 401)
+        if not request.headers.get("Authorization"):
+            return JSONResponse({"detail": "Sign in with Google."}, 401)
         peer = request.client.host if request.client else "unknown"
         if not admit(path, peer):
             return JSONResponse({"detail": "Too many requests. Retry in one minute."},

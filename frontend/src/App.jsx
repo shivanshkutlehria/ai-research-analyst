@@ -1,18 +1,10 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useEffectEvent } from "react"
 import { Toast } from "./Toast"
 import { useToast } from "./useToast"
 import axios from "axios"
 
 const API = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/+$/, "")
 
-// This capability stays in this browser profile. Send it only to our API.
-const librarySlot = "research-library:" + API
-let libraryKey = localStorage.getItem(librarySlot)
-if (!libraryKey) {
-  libraryKey = crypto.randomUUID()
-  localStorage.setItem(librarySlot, libraryKey)
-}
-const libraryHeaders = { "X-Library-Key": libraryKey }
 
 function SkeletonMessage() {
   return (
@@ -119,7 +111,8 @@ function SuggestionChip({ text, onClick }) {
   )
 }
 
-export default function App() {
+export default function App({ account, signOut }) {
+  const libraryHeaders = { Authorization: `Bearer ${account.access_token}` }
   const { toast, showToast, hideToast } = useToast()
   const [papers, setPapers] = useState([])
   const [selectedPaper, setSelectedPaper] = useState(null)
@@ -141,7 +134,8 @@ export default function App() {
   const fileRef = useRef()
   const bottomRef = useRef()
 
-  useEffect(() => { fetchPapers() }, [])
+  const loadLibrary = useEffectEvent(() => fetchPapers())
+  useEffect(() => { loadLibrary() }, [])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
@@ -306,6 +300,11 @@ export default function App() {
             AI-powered paper Q&A
           </div>
 
+          <div className="account">
+            <span title={account.user.email}>{account.user.email}</span>
+            <button onClick={signOut}>Sign out</button>
+          </div>
+
           {/* Upload */}
           <div
             onClick={() => !loadingPapers && !listError && !busy && fileRef.current.click()}
@@ -366,7 +365,7 @@ export default function App() {
               <button onClick={fetchPapers}>API unavailable. Retry</button>
             ) : papers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 16 }}>
-                No papers in this browser yet
+                No papers in your library yet
               </div>
             ) : (
               papers.map(p => (
