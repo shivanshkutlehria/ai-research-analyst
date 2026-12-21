@@ -29,7 +29,11 @@ export default function Login() {
     setError("")
     try {
       const { error } = await client.auth.signInWithOAuth({
-        provider: "google", options: { redirectTo: window.location.origin + "/" }
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin + "/",
+          queryParams: { prompt: "select_account" },
+        },
       })
       if (error) throw error
     } catch {
@@ -67,7 +71,7 @@ export default function Login() {
         : session === undefined ? <p>Checking your session…</p>
         : <button disabled={pending} onClick={signIn}>{pending ? "Connecting…" : "Continue with Google"}</button>}
       {error && <p role="alert">{error}</p>}
-      <small>Use non-confidential papers only. Uploads can be lost when the server restarts.</small>
+      <small>Use non-confidential papers only. Sign out to switch Google accounts.</small>
     </section>
   </main>
 }
