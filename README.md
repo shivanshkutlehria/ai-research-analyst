@@ -7,40 +7,22 @@ sdk: docker
 app_port: 7860
 pinned: false
 ---
-# Academic Paper Q&A Agent
+# AI Research Analyst
 
-See [Google sign-in and API access](MILESTONE-3.5.md) for the current setup. The earlier browser library keys are retired.
-See [Milestone 3.6](MILESTONE-3.6.md) for private bucket persistence and Google account selection.
+[Open the application](https://ai-researchanalyst.vercel.app/) · [API readiness](https://shivanshkutlehria-ai-research-analyst.hf.space/ready)
 
-A stateful AI Research Assistant designed to navigate complex academic literature and extract precise insights. Utilizing a layout-aware Retrieval-Augmented Generation (RAG) pipeline, the agent delivers grounded, hallucination-free answers backed by page-level citations.
+Sign in with Google, upload a text-based PDF and ask questions about one selected paper. The sidebar supports deletion. PDFs are limited to 15 MiB and 300 pages. Scanned documents require OCR before upload.
 
-## Features
+FastAPI verifies the Supabase user and checks ownership before retrieval. PyMuPDF extracts text by page. Gemini embeds overlapping chunks, ChromaDB retrieves matching passages, and LangGraph routes to Groq or a fallback when nothing is retrieved. The displayed page list identifies retrieved pages. Check cited claims against the original paper.
 
-- Layout-Aware PDF Ingestion: Uses PyMuPDF to accurately parse multi-column academic layouts, figures, and tables while preserving reading order.
-- Local Vector Storage: Leverages ChromaDB locally to index document chunks, eliminating external cloud database dependencies and latency.
-- Stateful Multi-Turn Dialogue: Implements LangGraph to manage conversational state, enabling context-aware follow-up queries.
-- Fact-Grounded Guardrails: Configured with custom prompts and confidence checks to prevent hallucinations; explicitly states when information is missing from the document.
-- Source Attribution: Automatically extracts and appends page metadata to answers for immediate verification.
+The single backend process restores account libraries from a private Hugging Face bucket into SQLite and ChromaDB. Chats are temporary. Use non-confidential papers. Google processes text for embeddings and Groq receives the question and retrieved context.
 
-## Tech Stack
+## Local setup
 
-- Orchestration: LangGraph, LangChain Community
-- LLM Engine: OpenAI GPT-OSS 120B via Groq cloud
-- Embedding Model: Google Text Embeddings (models/embedding-001)
-- Vector Store: ChromaDB
-- Document Parsing: PyMuPDF (fitz)
-- Package Management: uv
+Use Python 3.12, uv and Node 24. Copy `.env.example` to `.env` and `frontend/.env.example` to `frontend/.env.local`. Follow [Google and Supabase setup](MILESTONE-3.5.md). Keep ARCHIVE_DIR empty locally unless using a dedicated [test bucket](MILESTONE-3.6.md). Never point a second writer at production.
 
-## Project Architecture
+From the repository root run `uv sync --locked` and `uv run uvicorn api.server:app --port 8000`. In another terminal run `cd frontend`, `npm ci` and `npm run dev`. Open http://localhost:5173. The CLI in main.py is a separate local utility without web account isolation.
 
-```text
-ai-research-analyst/
-├── .env                  # API Credentials
-├── main.py               # CLI Entry Point
-├── pyproject.toml        # Dependency Specifications
-├── core/
-│   ├── ingest.py         # PDF parsing, chunking, and vector database generation
-│   ├── retriever.py      # Semantic similarity search and chunk retrieval
-│   └── agent.py          # LangGraph state management and dialogue engine
-└── prompts/
-    └── qa_prompt.py      # Grounded custom system prompts
+## Testing and delivery
+
+See [Milestone 4](MILESTONE-4.md) for checks, deployment secrets and recovery. The original milestone notes describe earlier releases. The web API now requires a Supabase bearer token for paper and chat operations.
