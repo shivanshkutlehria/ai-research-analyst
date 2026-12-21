@@ -33,3 +33,21 @@ def owns(owner, paper_id):
     with catalog() as db:
         return db.execute("SELECT 1 FROM papers WHERE owner=? AND id=?",
                           (owner, paper_id)).fetchone() is not None
+
+
+def remove(owner, paper_id):
+    """Serialized with ingestion. Roll back ownership on cleanup failure for retry."""
+    from core.storage import get_client
+
+    with catalog() as db:
+        deleted = db.execute("DELETE FROM papers WHERE owner=? AND id=?", (owner, paper_id))
+        if not deleted.rowcount:
+            return False
+        if not db.execute("SELECT 1 FROM papers WHERE id=? LIMIT 1", (paper_id,)).fetchone():
+            collection = get_client().get_collection("papers")
+            where = {"paper_id": paper_id}
+            collection.delete(where=where)
+            if collection.get(where=where, include=[], limit=1)["ids"]:
+                raise RuntimeError("Vector deletion incomplete")
+            (config.PAPERS_DIR / f"{paper_id}.pdf").unlink(missing_ok=True)
+        return True

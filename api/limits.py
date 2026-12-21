@@ -25,6 +25,8 @@ def admit(path, peer):
 
 async def guard(request, call_next):
     path = request.url.path
+    if request.method == "DELETE" and path.startswith("/papers/"):
+        path = "/papers"
     if path in LIMITS and request.method != "OPTIONS":
         if not request.headers.get("X-Library-Key"):
             return JSONResponse({"detail": "Library key required."}, 401)

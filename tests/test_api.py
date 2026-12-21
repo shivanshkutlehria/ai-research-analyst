@@ -64,6 +64,23 @@ class ApiTests(unittest.TestCase):
             self.assertEqual([c.page_content for c in chunks], [text])
         self.assertEqual(len(list(Path("papers").iterdir())), 2)
 
+    def test_delete_shared_paper_and_last_copy(self):
+        data = pdf("first study")
+        pid = self.upload(data).json()["paper_id"]
+        other = self.upload(pdf("second study")).json()["paper_id"]
+        url = "/papers/" + pid
+        second = {"X-Library-Key": str(uuid4())}
+        self.assertEqual(self.client.delete(url, headers=second).status_code, 404)
+        self.client.post("/ingest", headers=second, files={"file": ("shared.pdf", data)}).raise_for_status()
+        self.client.delete(url).raise_for_status()
+        self.assertEqual(self.client.get("/papers").json()["papers"], [other])
+        self.assertTrue(retriever.retrieve_chunks("first", pid))
+        self.client.delete(url, headers=second).raise_for_status()
+        self.assertFalse((config.PAPERS_DIR / f"{pid}.pdf").exists())
+        self.assertFalse(retriever.retrieve_chunks("first", pid))
+        self.assertTrue(retriever.retrieve_chunks("second", other))
+        self.assertEqual(self.client.delete(url, headers=second).status_code, 404)
+
     def test_invalid_uploads_leave_no_files(self):
         for data in (b"", b"bad", b"%PDF-broken", pdf("")):
             self.assertEqual(self.upload(data).status_code, 422)

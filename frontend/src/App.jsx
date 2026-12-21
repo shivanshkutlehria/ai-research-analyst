@@ -134,7 +134,8 @@ export default function App() {
   const [chatKey] = useState(() => crypto.randomUUID())
   const [session, setSession] = useState(() => crypto.randomUUID())
   const [clearing, setClearing] = useState(false)
-  const busy = asking || uploading || clearing
+  const [deleting, setDeleting] = useState(null)
+  const busy = asking || uploading || clearing || deleting !== null
   const headers = { ...libraryHeaders, "X-Chat-Key": chatKey }
   const listVersion = useRef(0)
   const fileRef = useRef()
@@ -162,6 +163,27 @@ export default function App() {
     setSelectedPaper(id)
     setMessages([])
     setQuestion("")
+  }
+
+  async function deletePaper(id) {
+    if (busy || !window.confirm(`Delete “${label(id)}” and its chats from this library? This cannot be undone.`)) return
+    setDeleting(id)
+    try {
+      await axios.delete(API + "/papers/" + encodeURIComponent(id), {
+        headers: libraryHeaders, timeout: 30000
+      })
+      setPapers(current => current.filter(p => p !== id))
+      if (selectedPaper === id) selectPaper(null)
+      showToast("Paper deleted")
+    } catch (error) {
+      if (error.response?.status === 404) {
+        if (selectedPaper === id) selectPaper(null)
+        await fetchPapers()
+      }
+      showToast(error.response?.data?.detail || "Could not delete paper. Please retry.", "error")
+    } finally {
+      setDeleting(null)
+    }
   }
 
   async function clearChat() {
@@ -350,16 +372,30 @@ export default function App() {
               papers.map(p => (
                 <div
                   key={p}
-                  onClick={() => !busy && p !== selectedPaper && selectPaper(p)}
                   style={{
-                    padding: "8px 10px", borderRadius: 8, cursor: "pointer",
+                    display: "flex", alignItems: "center", borderRadius: 8,
                     fontSize: 13, fontWeight: selectedPaper === p ? 600 : 400,
                     background: selectedPaper === p ? "#eeecff" : "transparent",
                     color: selectedPaper === p ? "#4f46e5" : "#444",
                     border: selectedPaper === p ? "1px solid #c7c3ff" : "1px solid transparent",
                     transition: "all 0.15s", wordBreak: "break-all"
                   }}>
-                  📄 {label(p)}
+                  <button disabled={busy} onClick={() => p !== selectedPaper && selectPaper(p)}
+                    style={{ flex: 1, minWidth: 0, padding: "10px 8px", background: "none", border: 0,
+                      textAlign: "left", color: "inherit", font: "inherit", cursor: "pointer", overflowWrap: "anywhere" }}>
+                    📄 {label(p)}
+                  </button>
+                  <button disabled={busy} aria-label={`Delete ${label(p)}`} title="Delete paper"
+                    onClick={() => deletePaper(p)}
+                    style={{ background: "none", border: 0, padding: 9, color: "#b42335",
+                      cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 1 }}>
+                    {deleting === p ? "…" : (
+                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                      </svg>
+                    )}
+                  </button>
                 </div>
               ))
             )}

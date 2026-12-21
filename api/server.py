@@ -64,6 +64,7 @@ LibraryKey = Annotated[UUID4, Header(alias="X-Library-Key")]
 ChatKey = Annotated[UUID4 | None, Header(alias="X-Chat-Key")]
 chat_histories = OrderedDict()
 in_flight = set()
+deleting = set()
 MAX_CHATS = 256
 CHAT_TTL = 3600
 
@@ -179,6 +180,8 @@ async def ask_endpoint(request: AskRequest, library_key: LibraryKey, chat_key: C
 
     expire_chats()
     owner = library.owner_id(library_key)
+    if (owner, request.paper_id) in deleting:
+        raise HTTPException(409, "Paper is being deleted.")
     key = (owner, chat_key, request.session_id, request.paper_id)
     if chat_key and request.session_id and key in in_flight:
         raise HTTPException(409, "Conversation is busy.")
@@ -227,3 +230,21 @@ async def clear_chat(session_id: str, library_key: LibraryKey, chat_key: ChatKey
         if key[:3] == scope:
             del chat_histories[key]
     return {"message": "Chat history cleared."}
+
+
+@app.delete("/papers/{paper_id}")
+async def delete_paper(paper_id: str, library_key: LibraryKey):
+    owner = library.owner_id(library_key)
+    scope = (owner, paper_id)
+    if scope in deleting or any((k[0], k[3]) == scope for k in in_flight):
+        raise HTTPException(409, "Paper is busy. Retry shortly.")
+    deleting.add(scope)
+    try:
+        if not await ingestion.run(library.remove, owner, paper_id):
+            raise HTTPException(404, "Paper not found.")
+        for key in list(chat_histories):
+            if (key[0], key[3]) == scope:
+                del chat_histories[key]
+        return {"message": "Paper deleted."}
+    finally:
+        deleting.discard(scope)
