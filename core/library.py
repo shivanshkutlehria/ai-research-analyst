@@ -1,6 +1,7 @@
 """Only completed, explicitly registered uploads are visible to API clients."""
 import sqlite3
 from core import config
+from core import archive
 from contextlib import closing, contextmanager
 from hashlib import sha256
 
@@ -50,4 +51,5 @@ def remove(owner, paper_id):
             if collection.get(where=where, include=[], limit=1)["ids"]:
                 raise RuntimeError("Vector deletion incomplete")
             (config.PAPERS_DIR / f"{paper_id}.pdf").unlink(missing_ok=True)
+        archive.discard(owner, paper_id)
         return True

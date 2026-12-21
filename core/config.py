@@ -26,3 +26,13 @@ def prepare_storage():
 def providers_configured():
     google = os.getenv("GOOGLE_API_KEY", "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
     return bool(google and os.getenv("GROQ_API_KEY", "").strip())
+
+
+ARCHIVE_DIR = Path(os.environ["ARCHIVE_DIR"]) if os.getenv("ARCHIVE_DIR") else None
+if ARCHIVE_DIR is not None:
+    # Always reconstruct from the bucket, even if the container retained old files.
+    from tempfile import TemporaryDirectory
+    DATA_DIR.mkdir(exist_ok=True, parents=True)
+    _cache = TemporaryDirectory(dir=DATA_DIR)
+    DB_DIR = Path(_cache.name) / "db"
+    PAPERS_DIR = Path(_cache.name) / "papers"

@@ -34,6 +34,59 @@ class LocalEmbeddings(Embeddings):
 
 
 class ApiTests(unittest.TestCase):
+    def test_archive_restart_two_users(self):
+        from core import archive
+        root = Path.cwd() / "bucket"
+        root.mkdir()
+        (root / "analyst-version").write_text("analyst-v1")
+        self.enterContext(patch.object(config, "ARCHIVE_DIR", root))
+
+        def restart(n):
+            for attr in ("DB_DIR", "PAPERS_DIR"):
+                self.enterContext(patch.object(config, attr, Path.cwd() / f"{attr}{n}"))
+            config.prepare_storage()
+            with patch.object(LocalEmbeddings, "embed_documents", side_effect=AssertionError):
+                archive.restore()
+
+        restart(0)
+        a, b = ({"Authorization": "Bearer " + str(uuid4())} for _ in range(2))
+        data = pdf("first study")
+        def upload_as(h, content):
+            res = self.client.post("/ingest", headers=h, files={"file": ("study.pdf", content)})
+            res.raise_for_status()
+            return res.json()["paper_id"]
+
+        first = upload_as(a, data)
+        second = upload_as(b, pdf("second study"))
+        def vectors():
+            rows = storage.get_client().get_collection("papers").get(
+                ids=[first + ":0", second + ":0"], include=["embeddings"])
+            return dict(zip(rows["ids"], rows["embeddings"].tolist()))
+        before = vectors()
+        restart(1)
+        self.assertEqual(vectors(), before)
+        self.assertEqual((config.PAPERS_DIR / f"{first}.pdf").read_bytes(), data)
+        for h, own, other in [(a, first, second), (b, second, first)]:
+            self.assertEqual(self.client.get("/papers", headers=h).json()["papers"], [own])
+            denied = self.client.post("/ask", headers=h, json={"paper_id": other, "question": "what?"})
+            self.assertEqual(denied.status_code, 404)
+            self.assertEqual(self.client.delete("/papers/" + other, headers=h).status_code, 404)
+        self.assertEqual(retriever.retrieve_chunks("first", first)[0].page_content, "first study")
+        self.assertEqual(upload_as(b, data), first)
+        self.client.delete("/papers/" + first, headers=a).raise_for_status()
+        restart(2)
+        self.assertEqual(self.client.get("/papers", headers=a).json()["papers"], [])
+        self.assertEqual(sorted(self.client.get("/papers", headers=b).json()["papers"]), sorted([first, second]))
+        self.client.delete("/papers/" + first, headers=b).raise_for_status()
+        restart(3)
+        self.assertFalse(retriever.retrieve_chunks("first", first))
+        self.assertTrue(retriever.retrieve_chunks("second", second))
+
+    def test_unavailable_archive_rejects_upload(self):
+        with patch.object(config, "ARCHIVE_DIR", Path("missing")):
+            self.assertEqual(self.upload(pdf("first study")).status_code, 503)
+            self.assertEqual(self.client.get("/papers").json()["papers"], [])
+
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(chdir(directory))

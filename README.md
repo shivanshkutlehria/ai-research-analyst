@@ -10,6 +10,7 @@ pinned: false
 # Academic Paper Q&A Agent
 
 See [Google sign-in and API access](MILESTONE-3.5.md) for the current setup. The earlier browser library keys are retired.
+See [Milestone 3.6](MILESTONE-3.6.md) for private bucket persistence and Google account selection.
 
 A stateful AI Research Assistant designed to navigate complex academic literature and extract precise insights. Utilizing a layout-aware Retrieval-Augmented Generation (RAG) pipeline, the agent delivers grounded, hallucination-free answers backed by page-level citations.
 

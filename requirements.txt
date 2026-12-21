@@ -194,6 +194,7 @@ multidict==6.7.1
     #   yarl
 numpy==2.4.6
     # via
+    #   ai-research-analyst
     #   chromadb
     #   langchain-chroma
     #   langchain-community

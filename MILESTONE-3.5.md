@@ -25,4 +25,4 @@ Configure both hosts before releasing. Coordinate the Space update and Vercel re
 
 The browser uses OAuth with PKCE and sends the Supabase access token as an Authorization Bearer header. FastAPI calls Supabase /auth/v1/user for protected operations. It derives ownership from the verified UUID. X-Chat-Key still scopes individual conversations. Health and readiness remain public. Sign-out is local to this browser and issued access tokens can remain valid until expiry.
 
-Old browser libraries are not automatically claimed. Re-upload previous papers after sign-in. Paper storage remains ephemeral until the separate persistence milestone. Avoid confidential uploads.
+Old browser libraries are not automatically claimed. Re-upload previous papers after sign-in. See [Milestone 3.6](MILESTONE-3.6.md) for persistent storage. Avoid confidential uploads.

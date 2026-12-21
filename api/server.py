@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+from core import archive
 import json
 from uuid import UUID, uuid4
 from fastapi import Depends
@@ -21,7 +23,13 @@ from pydantic import BaseModel, Field, UUID4
 
 config.prepare_storage()
 
-app = FastAPI(title="AI Research Analyst API")
+@asynccontextmanager
+async def lifespan(app):
+    archive.restore()
+    yield
+
+
+app = FastAPI(title="AI Research Analyst API", lifespan=lifespan)
 
 app.middleware("http")(guard)
 
@@ -114,6 +122,7 @@ def readiness():
         with library.catalog() as db:
             db.execute("SELECT id FROM papers LIMIT 1")
         get_client().heartbeat()
+        archive.check_mount()
     except Exception as exc:
         logger.error("Readiness failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Storage unavailable.") from exc
@@ -146,6 +155,7 @@ def index_upload(data, filename, owner):
             tmp.write(data)
         paper_id = ingest_paper(str(path), source=filename)
         path.replace(config.PAPERS_DIR / f"{paper_id}.pdf")
+        archive.save(owner, paper_id, filename)
         library.register(owner, paper_id, filename)
     except InvalidPDF as exc:
         raise HTTPException(422, str(exc)) from exc
