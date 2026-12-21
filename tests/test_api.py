@@ -44,7 +44,8 @@ class ApiTests(unittest.TestCase):
         def restart(n):
             for attr in ("DB_DIR", "PAPERS_DIR"):
                 self.enterContext(patch.object(config, attr, Path.cwd() / f"{attr}{n}"))
-            config.prepare_storage()
+            config.DB_DIR.mkdir()
+            config.PAPERS_DIR.mkdir()
             with patch.object(LocalEmbeddings, "embed_documents", side_effect=AssertionError):
                 archive.restore()
 
@@ -92,6 +93,7 @@ class ApiTests(unittest.TestCase):
         self.enterContext(chdir(directory))
         self.enterContext(patch.object(config, "DB_DIR", Path(directory) / "db"))
         self.enterContext(patch.object(config, "PAPERS_DIR", Path(directory) / "papers"))
+        self.enterContext(patch.object(config, "ARCHIVE_DIR", None))
         Path("papers").mkdir()
         Path("db").mkdir()
         for queue in limits.events.values():

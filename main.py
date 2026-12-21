@@ -1,8 +1,5 @@
 import sys
-import os
-from dotenv import load_dotenv
 
-load_dotenv()
 
 
 def cmd_ingest(pdf_path: str):

@@ -3,9 +3,7 @@
 aiohappyeyeballs==2.6.2
     # via aiohttp
 aiohttp==3.14.1
-    # via
-    #   kubernetes
-    #   langchain-community
+    # via kubernetes
 aiosignal==1.4.0
     # via aiohttp
 annotated-doc==0.0.4
@@ -81,8 +79,6 @@ google-genai==2.8.0
     # via langchain-google-genai
 googleapis-common-protos==1.75.0
     # via opentelemetry-exporter-otlp-proto-grpc
-greenlet==3.5.1 ; platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'
-    # via sqlalchemy
 groq==0.37.1
     # via langchain-groq
 grpcio==1.81.0
@@ -108,9 +104,6 @@ httpx==0.28.1
     #   huggingface-hub
     #   langgraph-sdk
     #   langsmith
-    #   tavily-python
-httpx-sse==0.4.3
-    # via langchain-community
 huggingface-hub==1.16.1
     # via tokenizers
 idna==3.18
@@ -131,21 +124,12 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kubernetes==36.0.2
     # via chromadb
-langchain==1.3.6
-    # via ai-research-analyst
 langchain-chroma==1.1.0
-    # via ai-research-analyst
-langchain-classic==1.0.7
-    # via langchain-community
-langchain-community==0.4.2
     # via ai-research-analyst
 langchain-core==1.4.3
     # via
     #   ai-research-analyst
-    #   langchain
     #   langchain-chroma
-    #   langchain-classic
-    #   langchain-community
     #   langchain-google-genai
     #   langchain-groq
     #   langchain-text-splitters
@@ -162,13 +146,9 @@ langchain-protocol==0.0.16
     #   langchain-core
     #   langgraph-sdk
 langchain-text-splitters==1.1.2
-    # via
-    #   ai-research-analyst
-    #   langchain-classic
+    # via ai-research-analyst
 langgraph==1.2.4
-    # via
-    #   ai-research-analyst
-    #   langchain
+    # via ai-research-analyst
 langgraph-checkpoint==4.1.1
     # via
     #   langgraph
@@ -178,10 +158,7 @@ langgraph-prebuilt==1.1.0
 langgraph-sdk==0.4.2
     # via langgraph
 langsmith==0.8.11
-    # via
-    #   langchain-classic
-    #   langchain-community
-    #   langchain-core
+    # via langchain-core
 markdown-it-py==4.2.0
     # via rich
 mdurl==0.1.2
@@ -197,7 +174,6 @@ numpy==2.4.6
     #   ai-research-analyst
     #   chromadb
     #   langchain-chroma
-    #   langchain-community
     #   onnxruntime
 oauthlib==3.3.1
     # via requests-oauthlib
@@ -262,8 +238,6 @@ pydantic==2.13.4
     #   fastapi
     #   google-genai
     #   groq
-    #   langchain
-    #   langchain-classic
     #   langchain-core
     #   langchain-google-genai
     #   langgraph
@@ -272,9 +246,7 @@ pydantic==2.13.4
 pydantic-core==2.46.4
     # via pydantic
 pydantic-settings==2.14.1
-    # via
-    #   chromadb
-    #   langchain-community
+    # via chromadb
 pygments==2.20.0
     # via rich
 pymupdf==1.27.2.3
@@ -297,28 +269,20 @@ pyyaml==6.0.3
     #   chromadb
     #   huggingface-hub
     #   kubernetes
-    #   langchain-classic
-    #   langchain-community
     #   langchain-core
     #   uvicorn
 referencing==0.37.0
     # via
     #   jsonschema
     #   jsonschema-specifications
-regex==2026.5.9
-    # via tiktoken
 requests==2.34.2
     # via
     #   google-auth
     #   google-genai
     #   kubernetes
-    #   langchain-classic
-    #   langchain-community
     #   langsmith
     #   requests-oauthlib
     #   requests-toolbelt
-    #   tavily-python
-    #   tiktoken
 requests-oauthlib==2.0.0
     # via kubernetes
 requests-toolbelt==1.0.0
@@ -341,22 +305,13 @@ sniffio==1.3.1
     # via
     #   google-genai
     #   groq
-sqlalchemy==2.0.50
-    # via
-    #   langchain-classic
-    #   langchain-community
 starlette==1.3.1
     # via fastapi
-tavily-python==0.7.25
-    # via ai-research-analyst
 tenacity==9.1.4
     # via
     #   chromadb
     #   google-genai
-    #   langchain-community
     #   langchain-core
-tiktoken==0.13.0
-    # via tavily-python
 tokenizers==0.23.1
     # via chromadb
 tqdm==4.68.2
@@ -387,7 +342,6 @@ typing-extensions==4.15.0
     #   pydantic
     #   pydantic-core
     #   referencing
-    #   sqlalchemy
     #   starlette
     #   typing-inspection
 typing-inspection==0.4.2

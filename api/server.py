@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-from core import archive
 import json
 from uuid import UUID, uuid4
 from fastapi import Depends
@@ -12,19 +11,18 @@ from time import monotonic
 from typing import Annotated
 
 from api.limits import guard
-from core import library
 from api.work import ingestion, questions
-from core import config
+from core import archive, config, library, storage
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi import FastAPI, UploadFile, File, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, UUID4
 
-config.prepare_storage()
 
 @asynccontextmanager
 async def lifespan(app):
+    storage.prepare_storage()
     archive.restore()
     yield
 

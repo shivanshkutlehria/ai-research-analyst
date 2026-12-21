@@ -5,11 +5,9 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from core.embeddings import TimedEmbeddings as GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
-from dotenv import load_dotenv
 from core.storage import get_client
 from core.config import MAX_BYTES, MAX_CHARACTERS, MAX_CHUNKS, MAX_PAGES
 
-load_dotenv()
 
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 100

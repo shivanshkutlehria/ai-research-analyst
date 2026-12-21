@@ -1,9 +1,7 @@
 from core.embeddings import TimedEmbeddings as GoogleGenerativeAIEmbeddings
 from langchain_chroma import Chroma
-from dotenv import load_dotenv
 from core.storage import get_client
 
-load_dotenv()
 
 
 
@@ -46,7 +44,10 @@ def format_context(chunks: list) -> tuple[str, list[int]]:
 
     for chunk in chunks:
         page = chunk.metadata.get("page", "?")
-        pages.append(page)
+        if type(page) is int and page > 0:
+            pages.append(page)
+        else:
+            page = "?"
         context_parts.append(f"[Page {page}]\n{chunk.page_content}")
 
     context = "\n\n---\n\n".join(context_parts)

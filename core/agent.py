@@ -4,11 +4,9 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import AIMessage, HumanMessage
 from core.retriever import retrieve_chunks, format_context
 from prompts.qa_prompt import QA_PROMPT
-from dotenv import load_dotenv
 import os
 import operator
 
-load_dotenv()
 
 MAX_HISTORY_MESSAGES = 20  # Ten complete question/answer pairs
 
