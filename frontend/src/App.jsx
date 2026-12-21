@@ -146,8 +146,15 @@ export default function App() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
   }, [messages, asking])
 
+  const filenameCounts = new Map()
+  for (const id of papers) {
+    const name = names[id]
+    if (name) filenameCounts.set(name, (filenameCounts.get(name) || 0) + 1)
+  }
+
   function label(id) {
-    return names[id] ? names[id] + " · " + id.slice(0, 8) : id
+    const name = names[id] || "Untitled paper"
+    return filenameCounts.get(name) > 1 ? name + " · " + id.slice(0, 8) : name
   }
 
   function selectPaper(id) {
@@ -173,6 +180,7 @@ export default function App() {
     const version = ++listVersion.current
     setLoadingPapers(true)
     try {
+      await axios.get(API + "/ready", { timeout: 45000 })
       const res = await axios.get(API + "/papers", { headers: libraryHeaders, timeout: 45000 })
       if (version !== listVersion.current) return
       setPapers(res.data.papers)
@@ -186,7 +194,7 @@ export default function App() {
   }
 
   async function uploadPaper(file) {
-    if (busy || !file) return
+    if (loadingPapers || listError || busy || !file) return
     if (!file.name.toLowerCase().endsWith(".pdf") || file.size > 15 * 1024 * 1024) {
       showToast("Choose a PDF up to 15 MiB.", "error")
       return
@@ -278,7 +286,7 @@ export default function App() {
 
           {/* Upload */}
           <div
-            onClick={() => !busy && fileRef.current.click()}
+            onClick={() => !loadingPapers && !listError && !busy && fileRef.current.click()}
             onDragOver={e => { e.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
@@ -302,7 +310,7 @@ export default function App() {
               <>
                 <div style={{ fontSize: 24, marginBottom: 6 }}>📄</div>
                 <div style={{ fontSize: 12, color: "#555", fontWeight: 500 }}>
-                  Drop PDF here
+                  {listError ? "Uploads paused" : loadingPapers ? "Checking API…" : "Drop PDF here"}
                 </div>
                 <div style={{ fontSize: 11, color: "#aaa", marginTop: 2 }}>
                   or click to browse
@@ -333,7 +341,7 @@ export default function App() {
                 }} />
               ))
             ) : listError ? (
-              <button onClick={fetchPapers}>Could not load papers. Retry</button>
+              <button onClick={fetchPapers}>API unavailable. Retry</button>
             ) : papers.length === 0 ? (
               <div style={{ fontSize: 12, color: "#bbb", textAlign: "center", marginTop: 16 }}>
                 No papers in this browser yet
