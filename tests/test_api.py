@@ -120,6 +120,38 @@ class ApiTests(unittest.TestCase):
     def upload(self, data, name="paper.PDF"):
         return self.client.post("/ingest", files={"file": (name, data)})
 
+    def test_comparison_retry_recovers_and_keeps_content_private(self):
+        import json
+        from core.overview import QUESTION
+
+        ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
+        payload = {"question": QUESTION, "paper_ids": ids}
+        entry = dict(source=1, page=1, text="first study", excerpt="first study")
+        row = dict(topic="Methods", evidence=[entry], comparison="")
+        self.model.invoke.side_effect = [
+            AIMessage(content="private broken output"),
+            AIMessage(content=json.dumps({"findings": [row]})),
+        ]
+        with self.assertLogs("core.comparison", level="INFO") as captured:
+            result = self.client.post("/compare", json=payload)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["findings"][1]["evidence"], [entry])
+        self.assertEqual(self.model.invoke.call_count, 2)
+        logs = " ".join(captured.output)
+        self.assertIn("invalid_json", logs)
+        self.assertIn("accepted=1", logs)
+        for secret in ("private broken output", "first study", QUESTION, *ids):
+            self.assertNotIn(secret, logs)
+
+    def test_unusable_overview_is_not_a_successful_empty_report(self):
+        from core.overview import QUESTION
+        ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
+        self.model.invoke.return_value = AIMessage(content='{"findings":[]}')
+        result = self.client.post("/compare", json={"question": QUESTION, "paper_ids": ids})
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(self.model.invoke.call_count, 2)
+        self.assertFalse(server.in_flight)
+
     def test_compare_scoped_same_page_and_filename(self):
         import json
         ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]

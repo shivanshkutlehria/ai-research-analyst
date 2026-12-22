@@ -63,3 +63,34 @@ class ComparisonTests(TestCase):
         model.return_value.invoke.assert_called_once()
         self.assertEqual([c.kwargs["where"] for c in store.get.call_args_list],
                          [{"paper_id": "a"}, {"paper_id": "b"}])
+
+    def test_one_malformed_claim_does_not_erase_other_topics(self):
+        texts = ["A qualitative study", "A quantitative study"]
+        groups = [[Document(page_content=t, metadata={"page": 8})] for t in texts]
+        entries = [dict(source=i, page=8, excerpt=t, text=t) for i, t in enumerate(texts, 1)]
+        rows = [dict(topic=t, comparison="Different designs", evidence=entries)
+                for t in ("Objectives", "Methods", "Key findings", "Limitations")]
+        rows[-1]["evidence"] = [entries[0], dict(entries[1], page="8")]
+        def check():
+            return validated_findings(json.dumps({"findings": rows}), groups)
+        self.assertEqual([len(r.evidence) for r in check()], [2, 2, 2, 2])
+        for invalid in (None, True, "page 8", 9):
+            rows[-1]["evidence"][1]["page"] = invalid
+            result = check()
+            self.assertEqual([len(r.evidence) for r in result], [2, 2, 2, 1])
+            self.assertEqual(result[-1].comparison, "")
+        rows[1] = None
+        self.assertEqual(len(check()), 3)
+
+    def test_untrusted_quotes_and_quantities_are_rejected(self):
+        from collections import Counter
+        groups = [[Document(page_content="We enrolled 20 students.", metadata={"page": 1})]]
+        for quote, claim, reason in [
+            ("20 students joined.", "Students joined", "quote_or_label_mismatch"),
+            ("We enrolled 20 students.", "We enrolled 50 students.", "unsupported_number"),
+        ]:
+            stats = Counter()
+            entry = dict(source=1, page=1, text=claim, excerpt=quote)
+            data = {"findings": [dict(topic="Methods", comparison="", evidence=[entry])]}
+            self.assertEqual(validated_findings(json.dumps(data), groups, stats), [])
+            self.assertEqual(stats[reason], 1)
