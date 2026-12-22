@@ -13,6 +13,7 @@ from typing import Annotated
 from api.limits import guard
 from api.work import ingestion, questions
 from core.evidence import Claim
+from core.comparison import Report, compare
 from core import archive, config, library, storage
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -262,3 +263,37 @@ async def delete_paper(paper_id: str, user_id: UserId):
         return {"message": "Paper deleted."}
     finally:
         deleting.discard(scope)
+
+
+class CompareRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    paper_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=2, max_length=4)
+
+
+def compare_owned(owner, ids, question):
+    if not all(library.owns(owner, pid) for pid in ids):
+        raise HTTPException(404, "Paper not found.")
+    return compare(question, ids)
+
+
+@app.post("/compare", response_model=Report)
+async def compare_endpoint(request: CompareRequest, user_id: UserId):
+    ids = request.paper_ids
+    if len(set(ids)) != len(ids) or not request.question.strip():
+        raise HTTPException(400, "Choose distinct papers and enter a question.")
+    owner = library.owner_id(user_id)
+    if any((owner, pid) in deleting for pid in ids):
+        raise HTTPException(409, "Paper is being deleted.")
+    # A unique read group participates in the existing paper deletion guard.
+    group = uuid4()
+    keys = {(owner, group, None, pid) for pid in ids}
+    in_flight.update(keys)
+    try:
+        return await questions.run(compare_owned, owner, ids, request.question.strip())
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Comparison failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not compare papers. Please retry.") from exc
+    finally:
+        in_flight.difference_update(keys)

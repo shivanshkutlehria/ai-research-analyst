@@ -30,8 +30,13 @@ def validated_claims(content, chunks):
         draft = Draft.model_validate_json(content)
     except ValidationError:
         return []
+    return match_claims(draft.claims, chunks)
+
+
+def match_claims(claims, chunks):
+    """Return source-exact excerpts only when every supplied claim matches."""
     accepted = []
-    for claim in draft.claims:
+    for claim in claims:
         if re.search(r'(?i)\b(?:pages?|pp?\.)\s*\d|\[\d', claim.text):
             return []
         if not numbers(claim.text).issubset(numbers(claim.excerpt)):

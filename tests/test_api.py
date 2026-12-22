@@ -120,6 +120,41 @@ class ApiTests(unittest.TestCase):
     def upload(self, data, name="paper.PDF"):
         return self.client.post("/ingest", files={"file": (name, data)})
 
+    def test_compare_scoped_same_page_and_filename(self):
+        import json
+        ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
+        row = {"topic": "Results", "comparison": "A and B differ.",
+               "evidence": [{"source": i, "text": text, "page": 1, "excerpt": text}
+                            for i, text in enumerate(["first study", "second study"], 1)]}
+        payload = {"question": "Compare studies", "paper_ids": ids}
+        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [row]}))
+        result = self.client.post("/compare", json=payload)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["findings"], [row])
+        self.assertEqual(result.json()["sources"], [
+            {"paper_id": pid, "pages_searched": [1]} for pid in ids])
+        self.model.invoke.assert_called_once()
+        row["evidence"][1]["excerpt"] = "first study"
+        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [row]}))
+        partial = self.client.post("/compare", json=payload).json()["findings"][0]
+        self.assertEqual(partial["comparison"], "")
+        self.assertEqual(partial["evidence"], row["evidence"][:1])
+        self.assertFalse(server.in_flight)
+
+    def test_compare_denies_mixed_ownership_before_search(self):
+        a = self.upload(pdf("first study")).json()["paper_id"]
+        self.client.headers["Authorization"] = "Bearer " + str(uuid4())
+        b = self.upload(pdf("second study")).json()["paper_id"]
+        with patch("core.retriever.get_vectorstore") as store:
+            for ids, status in [([b, a], 404), ([b, b], 400), ([a], 422),
+                                ([a] * 5, 422), ([a, "bad"], 422)]:
+                r = self.client.post("/compare", json={"question": "Compare", "paper_ids": ids})
+                self.assertEqual(r.status_code, status)
+            store.assert_not_called()
+            self.model.invoke.assert_not_called()
+        del self.client.headers["Authorization"]
+        self.assertEqual(self.client.post("/compare", json={}).status_code, 401)
+
     def test_same_filename_and_duplicate_content(self):
         data = pdf("first study")
         first = self.upload(data).json()["paper_id"]
