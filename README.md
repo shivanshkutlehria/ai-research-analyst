@@ -25,4 +25,6 @@ From the repository root run `uv sync --locked` and `uv run uvicorn api.server:a
 
 ## Testing and delivery
 
+[View CI checks and Hugging Face releases on GitHub Actions](https://github.com/shivanshkutlehria/ai-research-analyst/actions/workflows/ci.yml)
+
 See [Milestone 4](MILESTONE-4.md) for checks, deployment secrets and recovery. The original milestone notes describe earlier releases. The web API now requires a Supabase bearer token for paper and chat operations.
