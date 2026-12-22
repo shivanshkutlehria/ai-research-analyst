@@ -5,6 +5,7 @@ from typing import Annotated
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core.overview import TOPICS, eligible, is_overview, overview_chunks
 from core.evidence import Claim, match_claims, numbers
 
 Index = Annotated[int, Field(strict=True, ge=1, le=4)]
@@ -18,7 +19,7 @@ class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     topic: str = Field(min_length=1, max_length=80)
     comparison: str = Field(max_length=600)
-    evidence: list[SourceClaim] = Field(min_length=1, max_length=4)
+    evidence: list[SourceClaim] = Field(max_length=4)
 
 
 class Draft(BaseModel):
@@ -92,16 +93,38 @@ def compare(question, paper_ids):
     sources = []
     for index, pid in enumerate(paper_ids, 1):
         hits = store.similarity_search_by_vector(vector, k=4, filter={"paper_id": pid})
-        chunks = [c for c in hits if c.metadata.get("paper_id") == pid
-                  and type(c.metadata.get("page")) is int and c.metadata["page"] > 0
-                  and c.page_content.strip()]
+        chunks = [c for c in hits if eligible(c, pid)]
+        if is_overview(question):
+            chunks = overview_chunks(store, pid, chunks)
         groups.append(chunks)
         sources.append(Source(paper_id=pid, pages_searched=sorted({c.metadata["page"] for c in chunks})))
         passages.extend({"source": index, "page": c.metadata["page"], "text": c.page_content[:1200]}
                         for c in chunks)
+    instructions = INSTRUCTIONS
+    if is_overview(question):
+        instructions += """
+Return exactly four rows named Objectives, Methods, Key findings, Limitations.
+Check every source independently for each row. Use empty evidence arrays when unsupported.
+Distinguish proposed methods and illustrative or placeholder results from measured
+outcomes. Preserve those qualifications in claims and synthesis. Quote short exact
+spans, keeping original punctuation and line-break hyphens. Keep claims concise."""
     findings = []
     if passages:
         payload = json.dumps({"question": question, "passages": passages}, ensure_ascii=False)
-        response = agent.get_llm().invoke([SystemMessage(content=INSTRUCTIONS), HumanMessage(content=payload)])
+        response = agent.get_llm().invoke([SystemMessage(content=instructions), HumanMessage(content=payload)])
         findings = validated_findings(response.content, groups)
+    if is_overview(question):
+        rows = {}
+        for row in findings:
+            key = row.topic.casefold()
+            if key in ("findings", "results", "key results"):
+                key = "key findings"
+            if key in ("method", "methodology"):
+                key = "methods"
+            if key in ("objective", "aims"):
+                key = "objectives"
+            rows[key] = row
+        findings = [rows[topic.casefold()].model_copy(update={"topic": topic})
+                    if topic.casefold() in rows else Finding(topic=topic, comparison="", evidence=[])
+                    for topic in TOPICS]
     return Report(sources=sources, findings=findings)

@@ -34,3 +34,32 @@ class ComparisonTests(TestCase):
         self.assertEqual(report.findings, [])
         self.assertEqual([s.pages_searched for s in report.sources], [[], [], [], []])
         model.assert_not_called()
+
+    @patch("core.agent.get_llm")
+    @patch("core.retriever.get_vectorstore")
+    def test_overview_recovers_missing_sections_without_cross_paper_quotes(self, get_store, model):
+        from core.overview import QUESTION, TOPICS
+
+        store = get_store.return_value
+        store.similarity_search_by_vector.return_value = [
+            Document(page_content="Generic background", metadata={"page": 2, "paper_id": "b"})]
+        quote = "These values are illustrative placeholders."
+        text = "VIII. RESULTS\n" + quote * 5
+        store.get.side_effect = [
+            {"documents": [text], "metadatas": [{"paper_id": "outside", "page": 6}]},
+            {"documents": [text, "X. LIMITATIONS\n" + "Small pilot. " * 16],
+             "metadatas": [{"paper_id": "b", "page": p} for p in [6, 8]]},
+        ]
+        row = dict(topic="Findings", comparison="Both report similar results.",
+                   evidence=[dict(source=i, text=quote, excerpt=quote, page=6) for i in (1, 2)])
+        model.return_value.invoke.return_value.content = json.dumps({"findings": [row]})
+        report = compare(QUESTION, ["a", "b"])
+        self.assertEqual([s.pages_searched for s in report.sources], [[], [2, 6, 8]])
+        self.assertEqual([r.topic for r in report.findings], list(TOPICS))
+        self.assertEqual(report.findings[2].comparison, "")
+        self.assertEqual([e.source for e in report.findings[2].evidence], [2])
+        self.assertEqual(report.findings[3].evidence, [])
+        store.embeddings.embed_query.assert_called_once_with(QUESTION)
+        model.return_value.invoke.assert_called_once()
+        self.assertEqual([c.kwargs["where"] for c in store.get.call_args_list],
+                         [{"paper_id": "a"}, {"paper_id": "b"}])
