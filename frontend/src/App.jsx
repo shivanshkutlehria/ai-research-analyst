@@ -1,3 +1,5 @@
+import { useWorkspace } from "./useWorkspace"
+import Comparison from "./Comparison"
 import Account from "./Account"
 import { useState, useRef, useEffect, useEffectEvent } from "react"
 import { Toast } from "./Toast"
@@ -116,6 +118,7 @@ export default function App({ account, signOut }) {
   const libraryHeaders = { Authorization: `Bearer ${account.access_token}` }
   const { toast, showToast, hideToast } = useToast()
   const [papers, setPapers] = useState([])
+  const { comparing, navigate, follow, libraryOpen, setLibraryOpen } = useWorkspace()
   const [selectedPaper, setSelectedPaper] = useState(null)
   const [messages, setMessages] = useState([])
   const [question, setQuestion] = useState("")
@@ -140,7 +143,7 @@ export default function App({ account, signOut }) {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [messages, asking])
+  }, [messages, asking, comparing])
 
   const filenameCounts = new Map()
   for (const id of papers) {
@@ -222,7 +225,8 @@ export default function App({ account, signOut }) {
     try {
       const { data } = await axios.post(API + "/ingest", form, { headers: libraryHeaders, timeout: 120000 })
       await fetchPapers()
-      selectPaper(data.paper_id)
+      if (!comparing) selectPaper(data.paper_id)
+      setLibraryOpen(false)
       showToast(data.filename + " indexed successfully")
     } catch (error) {
       const detail = error.response?.data?.detail
@@ -284,23 +288,21 @@ export default function App({ account, signOut }) {
         ::-webkit-scrollbar-thumb { background: #e0e0e0; border-radius: 99px; }
       `}</style>
 
-      <div style={{
-        display: "flex", height: "100vh", fontFamily: "Inter, sans-serif",
+      <div className="workspace" style={{
+        display: "flex", height: "100dvh", fontFamily: "Inter, sans-serif",
         background: "#f8f9fa", color: "#1a1a2e"
       }}>
 
-        {/* ── SIDEBAR ── */}
-        <div style={{
-          width: 260, background: "#fff", borderRight: "1px solid #e8e8e8",
-          display: "flex", flexDirection: "column", padding: "1.5rem 1rem"
-        }}>
-          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>
-            Research Analyst
+        <aside className="workspace-sidebar">
+          <div className="brand">Research Analyst
+            <button className="library-toggle" aria-expanded={libraryOpen} aria-controls="library"
+              onClick={() => setLibraryOpen(!libraryOpen)}>{libraryOpen ? "Close" : "Library"}</button>
           </div>
-          <div style={{ fontSize: 12, color: "#888", marginBottom: 24 }}>
-            AI-powered paper Q&A
-          </div>
-
+          <nav aria-label="Workspaces">
+            <a href="/analysis" onClick={follow} aria-current={!comparing ? "page" : undefined}>Paper Analysis</a>
+            <a href="/compare" onClick={follow} aria-current={comparing ? "page" : undefined}>Paper Comparison</a>
+          </nav>
+          <div id="library" className={libraryOpen ? "library open" : "library"}>
           <Account user={account.user} signOut={signOut} />
 
           {/* Upload */}
@@ -371,13 +373,16 @@ export default function App({ account, signOut }) {
                   key={p}
                   style={{
                     display: "flex", alignItems: "center", borderRadius: 8,
-                    fontSize: 13, fontWeight: selectedPaper === p ? 600 : 400,
-                    background: selectedPaper === p ? "#eeecff" : "transparent",
-                    color: selectedPaper === p ? "#4f46e5" : "#444",
-                    border: selectedPaper === p ? "1px solid #c7c3ff" : "1px solid transparent",
+                    fontSize: 13, fontWeight: !comparing && selectedPaper === p ? 600 : 400,
+                    background: !comparing && selectedPaper === p ? "#eeecff" : "transparent",
+                    color: !comparing && selectedPaper === p ? "#4f46e5" : "#444",
+                    border: !comparing && selectedPaper === p ? "1px solid #c7c3ff" : "1px solid transparent",
                     transition: "all 0.15s", wordBreak: "break-all"
                   }}>
-                  <button disabled={busy} onClick={() => p !== selectedPaper && selectPaper(p)}
+                  <button disabled={busy} onClick={() => {
+                    if (p !== selectedPaper) selectPaper(p)
+                    navigate("/analysis")
+                  }}
                     style={{ flex: 1, minWidth: 0, padding: "10px 8px", background: "none", border: 0,
                       textAlign: "left", color: "inherit", font: "inherit", cursor: "pointer", overflowWrap: "anywhere" }}>
                     📄 {label(p)}
@@ -397,11 +402,13 @@ export default function App({ account, signOut }) {
               ))
             )}
           </div>
-        </div>
+          </div>
+        </aside>
 
-        {/* ── MAIN ── */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
-
+        {comparing ? <Comparison papers={papers} initial={selectedPaper}
+          label={label} api={API} headers={libraryHeaders} loading={loadingPapers}
+          unavailable={listError} retry={fetchPapers} key={papers.join(",")} />
+          : <main className="analysis-screen">
           {/* Header */}
           <div style={{
             padding: "1rem 1.5rem", background: "#fff",
@@ -553,7 +560,7 @@ export default function App({ account, signOut }) {
               {asking ? "..." : "Ask"}
             </button>
           </div>
-        </div>
+        </main>}
       </div>
       {toast && <Toast message={toast.message} type={toast.type} onClose={hideToast} />}
     </>

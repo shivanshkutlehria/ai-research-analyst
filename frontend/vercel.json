@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/analysis", "destination": "/index.html" },
+    { "source": "/compare", "destination": "/index.html" }
+  ]
+}

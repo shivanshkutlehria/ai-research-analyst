@@ -92,6 +92,7 @@ export default function Login() {
   }
 
   async function google() {
+    sessionStorage.setItem("workspace-return", location.pathname)
     const { error } = await client.auth.signInWithOAuth({
       provider: "google", options: { redirectTo: home, queryParams: { prompt: "select_account" } },
     })

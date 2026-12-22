@@ -61,8 +61,9 @@ test("email signup validates, sends metadata and verifies through PKCE",async ({
   await expect(page.getByRole("status")).toContainText("check your inbox")
   await expect(page.getByText("Drop PDF here")).toHaveCount(0)
   await page.goto("/?code=verified")
+  await button(page,"Library").click()
   await expect(page.getByText("Drop PDF here")).toBeVisible()
-  await expect(page).toHaveURL("http://127.0.0.1:4199/")
+  await expect(page).toHaveURL("http://127.0.0.1:4199/analysis")
 })
 
 test("login errors, profile edit, refresh and sign out",async ({page}) => {

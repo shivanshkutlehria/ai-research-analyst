@@ -13,7 +13,9 @@ async function callback() {
   const code = params.get("code")
   const failed = params.has("error") || new URLSearchParams(location.hash.slice(1)).has("error")
   if (!code && !failed && !params.has("reset")) return {}
-  history.replaceState(null, "", "/")
+  const target = sessionStorage.getItem("workspace-return")
+  sessionStorage.removeItem("workspace-return")
+  history.replaceState(null, "", target === "/compare" ? "/compare" : "/")
   const invalid = { error: "This link expired or sign-in was cancelled. Try again in the browser where you started." }
   if (!client || failed || !code) return invalid
   try {

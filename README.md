@@ -11,7 +11,7 @@ pinned: false
 
 [Open the application](https://ai-researchanalyst.vercel.app/) · [API readiness](https://shivanshkutlehria-ai-research-analyst.hf.space/ready)
 
-Sign in with Google, upload a text-based PDF and ask questions about one selected paper. The sidebar supports deletion. PDFs are limited to 15 MiB and 300 pages. Scanned documents require OCR before upload.
+Sign in with Google, upload a text-based PDF and ask questions about one selected paper or [compare two to four papers](MILESTONE-7.md). The sidebar supports deletion. PDFs are limited to 15 MiB and 300 pages. Scanned documents require OCR before upload.
 
 FastAPI verifies the Supabase user and checks ownership before retrieval. PyMuPDF extracts text by page. Gemini embeds overlapping chunks, ChromaDB retrieves matching passages, and LangGraph routes to Groq or a fallback when nothing is retrieved. The displayed page list identifies retrieved pages. Check cited claims against the original paper.
 
