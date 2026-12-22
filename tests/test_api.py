@@ -120,19 +120,21 @@ class ApiTests(unittest.TestCase):
     def upload(self, data, name="paper.PDF"):
         return self.client.post("/ingest", files={"file": (name, data)})
 
-    def test_comparison_retry_recovers_and_keeps_content_private(self):
+    def test_comparison_manual_retry_keeps_content_private(self):
         import json
         from core.overview import QUESTION
 
         ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
         payload = {"question": QUESTION, "paper_ids": ids}
         entry = dict(source=1, page=1, text="first study", excerpt="first study")
-        row = dict(topic="Methods", evidence=[entry], comparison="")
+        row = dict(topic="Methods", evidence=[dict(source=1, passage_id="A1", text="first study")], comparison="")
         self.model.invoke.side_effect = [
             AIMessage(content="private broken output"),
             AIMessage(content=json.dumps({"findings": [row]})),
         ]
         with self.assertLogs("core.comparison", level="INFO") as captured:
+            self.assertEqual(self.client.post("/compare", json=payload).status_code, 502)
+            self.model.invoke.assert_called_once()
             result = self.client.post("/compare", json=payload)
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["findings"][1]["evidence"], [entry])
@@ -149,7 +151,33 @@ class ApiTests(unittest.TestCase):
         self.model.invoke.return_value = AIMessage(content='{"findings":[]}')
         result = self.client.post("/compare", json={"question": QUESTION, "paper_ids": ids})
         self.assertEqual(result.status_code, 502)
-        self.assertEqual(self.model.invoke.call_count, 2)
+        self.model.invoke.assert_called_once()
+        self.assertFalse(server.in_flight)
+
+    def test_groq_cooldown_rejects_repeat_before_embedding(self):
+        from groq import RateLimitError
+        from core import comparison_limits
+
+        ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
+        payload = {"question": "Compare", "paper_ids": ids}
+        response = httpx.Response(429, headers={"Retry-After": "17.5"},
+                                  request=httpx.Request("POST", "https://example.org"))
+        self.model.invoke.side_effect = RateLimitError("private", response=response, body=None)
+        with patch.object(comparison_limits, "_until", 0), patch.object(
+                comparison_limits, "time") as clock:
+            clock.monotonic.return_value = 10
+            first = self.client.post("/compare", json=payload)
+            self.assertEqual(first.status_code, 429)
+            self.assertEqual(first.headers["retry-after"], "18")
+            self.assertNotIn("private", first.text)
+            clock.monotonic.return_value = 15
+            with patch.object(retriever, "get_vectorstore", side_effect=AssertionError):
+                second = self.client.post("/compare", json=payload)
+            self.assertEqual(second.status_code, 429)
+            self.assertEqual(second.headers["retry-after"], "13")
+            self.model.invoke.assert_called_once()
+            clock.monotonic.return_value = 29
+            comparison_limits.check_cooldown()
         self.assertFalse(server.in_flight)
 
     def test_compare_scoped_same_page_and_filename(self):
@@ -159,15 +187,17 @@ class ApiTests(unittest.TestCase):
                "evidence": [{"source": i, "text": text, "page": 1, "excerpt": text}
                             for i, text in enumerate(["first study", "second study"], 1)]}
         payload = {"question": "Compare studies", "paper_ids": ids}
-        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [row]}))
+        draft = dict(row, evidence=[dict(source=1, passage_id="A1", text="first study"),
+                                    dict(source=2, passage_id="B1", text="second study")])
+        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [draft]}))
         result = self.client.post("/compare", json=payload)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(result.json()["findings"], [row])
         self.assertEqual(result.json()["sources"], [
             {"paper_id": pid, "pages_searched": [1]} for pid in ids])
         self.model.invoke.assert_called_once()
-        row["evidence"][1]["excerpt"] = "first study"
-        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [row]}))
+        draft["evidence"][1]["passage_id"] = "A1"
+        self.model.invoke.return_value = AIMessage(content=json.dumps({"findings": [draft]}))
         partial = self.client.post("/compare", json=payload).json()["findings"][0]
         self.assertEqual(partial["comparison"], "")
         self.assertEqual(partial["evidence"], row["evidence"][:1])

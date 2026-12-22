@@ -12,7 +12,7 @@ class ComparisonTests(TestCase):
         texts = ["The study took 8 weeks.", "The study took 6 weeks."]
         groups = [[Document(page_content=t, metadata={"page": 1})] for t in texts]
         row = {"topic": "Duration", "comparison": "Both lasted 90 weeks.",
-               "evidence": [dict(source=i, page=1, excerpt=t, text=t)
+               "evidence": [dict(source=i, passage_id=f"{chr(64+i)}1", text=t)
                             for i, t in enumerate(texts, 1)]}
         result = validated_findings(json.dumps({"findings": [row]}), groups)
         self.assertEqual(result[0].comparison, "")
@@ -51,7 +51,7 @@ class ComparisonTests(TestCase):
              "metadatas": [{"paper_id": "b", "page": p} for p in [6, 8]]},
         ]
         row = dict(topic="Findings", comparison="Both report similar results.",
-                   evidence=[dict(source=i, text=quote, excerpt=quote, page=6) for i in (1, 2)])
+                   evidence=[dict(source=i, text=quote, passage_id="B1") for i in (1, 2)])
         model.return_value.invoke.return_value.content = json.dumps({"findings": [row]})
         report = compare(QUESTION, ["a", "b"])
         self.assertEqual([s.pages_searched for s in report.sources], [[], [2, 6, 8]])
@@ -67,15 +67,15 @@ class ComparisonTests(TestCase):
     def test_one_malformed_claim_does_not_erase_other_topics(self):
         texts = ["A qualitative study", "A quantitative study"]
         groups = [[Document(page_content=t, metadata={"page": 8})] for t in texts]
-        entries = [dict(source=i, page=8, excerpt=t, text=t) for i, t in enumerate(texts, 1)]
+        entries = [dict(source=i, passage_id=f"{chr(64+i)}1", text=t) for i, t in enumerate(texts, 1)]
         rows = [dict(topic=t, comparison="Different designs", evidence=entries)
                 for t in ("Objectives", "Methods", "Key findings", "Limitations")]
-        rows[-1]["evidence"] = [entries[0], dict(entries[1], page="8")]
+        rows[-1]["evidence"] = [entries[0], entries[1].copy()]
         def check():
             return validated_findings(json.dumps({"findings": rows}), groups)
         self.assertEqual([len(r.evidence) for r in check()], [2, 2, 2, 2])
-        for invalid in (None, True, "page 8", 9):
-            rows[-1]["evidence"][1]["page"] = invalid
+        for invalid in (None, True, "A1", "B8", "B0", "B01"):
+            rows[-1]["evidence"][1]["passage_id"] = invalid
             result = check()
             self.assertEqual([len(r.evidence) for r in result], [2, 2, 2, 1])
             self.assertEqual(result[-1].comparison, "")
@@ -85,12 +85,29 @@ class ComparisonTests(TestCase):
     def test_untrusted_quotes_and_quantities_are_rejected(self):
         from collections import Counter
         groups = [[Document(page_content="We enrolled 20 students.", metadata={"page": 1})]]
-        for quote, claim, reason in [
-            ("20 students joined.", "Students joined", "quote_or_label_mismatch"),
-            ("We enrolled 20 students.", "We enrolled 50 students.", "unsupported_number"),
+        for extra, claim, reason in [
+            ({"excerpt": "20 students joined."}, "Students joined", "invalid_entry"),
+            ({}, "We enrolled 50 students.", "unsupported_number"),
         ]:
             stats = Counter()
-            entry = dict(source=1, page=1, text=claim, excerpt=quote)
+            entry = dict(source=1, passage_id="A1", text=claim, **extra)
             data = {"findings": [dict(topic="Methods", comparison="", evidence=[entry])]}
             self.assertEqual(validated_findings(json.dumps(data), groups, stats), [])
             self.assertEqual(stats[reason], 1)
+
+    def test_paraphrase_resolves_to_original_passage_and_page(self):
+        excerpt = "The pilot included\n20 students in the first cohort."
+        groups = [[Document(page_content="Unrelated information", metadata={"page": 2}),
+                   Document(page_content=excerpt, metadata={"page": 3})]]
+        entry = dict(source=1, passage_id="A2", text="20 students participated.")
+        row = dict(topic="Methods", comparison="", evidence=[entry])
+        result = validated_findings(json.dumps({"findings": [row]}), groups)
+        claim = result[0].evidence[0]
+        self.assertEqual((claim.page, claim.excerpt), (3, excerpt))
+
+    def test_retry_header_formats(self):
+        from core.comparison_limits import retry_seconds
+        for value in (None, "n/a", "nan"):
+            self.assertEqual(retry_seconds(value), 60)
+        with patch("core.comparison_limits.time.time", return_value=0):
+            self.assertEqual(retry_seconds("Thu, 01 Jan 1970 00:00:12 GMT"), 12)

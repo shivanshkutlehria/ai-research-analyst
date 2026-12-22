@@ -13,6 +13,7 @@ from typing import Annotated
 from api.limits import guard
 from api.work import ingestion, questions
 from core.evidence import Claim
+from core.comparison_limits import ComparisonLimited
 from core.comparison import ComparisonOutputError, Report, compare
 from core import archive, config, library, storage
 from fastapi.exceptions import RequestValidationError
@@ -292,9 +293,12 @@ async def compare_endpoint(request: CompareRequest, user_id: UserId):
         return await questions.run(compare_owned, owner, ids, request.question.strip())
     except HTTPException:
         raise
+    except ComparisonLimited as exc:
+        raise HTTPException(429, f"Groq rate limit reached. Retry in {exc.seconds} seconds.",
+                            headers={"Retry-After": str(exc.seconds)}) from None
     except ComparisonOutputError:
         raise HTTPException(502, "Passages were retrieved, but the model returned no verifiable "
-                                 "comparison after two attempts. Try a narrower question.") from None
+                                 "comparison. Try a narrower question.") from None
     except Exception as exc:
         logger.error("Comparison failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Could not compare papers. Please retry.") from exc
