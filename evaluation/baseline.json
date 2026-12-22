@@ -1,0 +1,842 @@
+[
+  {
+    "case": "A1",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.303,
+    "pages": [
+      1
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A1",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.303,
+    "pages": [
+      1,
+      10,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A1",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.303,
+    "pages": [
+      1,
+      10,
+      8,
+      8,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.225,
+    "pages": [
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.225,
+    "pages": [
+      7,
+      7,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.225,
+    "pages": [
+      7,
+      7,
+      7,
+      8,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.182,
+    "pages": [
+      5
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.182,
+    "pages": [
+      5,
+      3,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.182,
+    "pages": [
+      5,
+      3,
+      7,
+      4,
+      15
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.16,
+    "pages": [
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.16,
+    "pages": [
+      7,
+      7,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.16,
+    "pages": [
+      7,
+      7,
+      8,
+      8,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.173,
+    "pages": [
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.173,
+    "pages": [
+      7,
+      8,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.173,
+    "pages": [
+      7,
+      8,
+      7,
+      2,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A1",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.402,
+    "pages": [
+      1
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A1",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.402,
+    "pages": [
+      1,
+      8,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A1",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.402,
+    "pages": [
+      1,
+      8,
+      8,
+      10,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.371,
+    "pages": [
+      7
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.371,
+    "pages": [
+      7,
+      1,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "A2",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.371,
+    "pages": [
+      7,
+      1,
+      8,
+      7,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.355,
+    "pages": [
+      5
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.355,
+    "pages": [
+      5,
+      3,
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A3",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.355,
+    "pages": [
+      5,
+      3,
+      4,
+      5,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.292,
+    "pages": [
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.292,
+    "pages": [
+      7,
+      8,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A4",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.292,
+    "pages": [
+      7,
+      8,
+      7,
+      7,
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.315,
+    "pages": [
+      7
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.315,
+    "pages": [
+      7,
+      7,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "A5",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.315,
+    "pages": [
+      7,
+      7,
+      8,
+      7,
+      11
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.358,
+    "pages": [
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.358,
+    "pages": [
+      4,
+      13,
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.358,
+    "pages": [
+      4,
+      13,
+      4,
+      12,
+      13
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.258,
+    "pages": [
+      4
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.258,
+    "pages": [
+      4,
+      4,
+      13
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.258,
+    "pages": [
+      4,
+      4,
+      13,
+      1,
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.2,
+    "page_hit": 1
+  },
+  {
+    "case": "B3",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.264,
+    "pages": [
+      14
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B3",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.264,
+    "pages": [
+      14,
+      16,
+      5
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B3",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.264,
+    "pages": [
+      14,
+      16,
+      5,
+      14,
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B4",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.359,
+    "pages": [
+      16
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B4",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.359,
+    "pages": [
+      16,
+      14,
+      2
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B4",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.359,
+    "pages": [
+      16,
+      14,
+      2,
+      14,
+      8
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.2,
+    "page_hit": 1
+  },
+  {
+    "case": "B5",
+    "variant": "800/100",
+    "k": 1,
+    "ms": 0.302,
+    "pages": [
+      14
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B5",
+    "variant": "800/100",
+    "k": 3,
+    "ms": 0.302,
+    "pages": [
+      14,
+      13,
+      2
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "B5",
+    "variant": "800/100",
+    "k": 5,
+    "ms": 0.302,
+    "pages": [
+      14,
+      13,
+      2,
+      13,
+      16
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.594,
+    "pages": [
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.594,
+    "pages": [
+      4,
+      4,
+      13
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B1",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.594,
+    "pages": [
+      4,
+      4,
+      13,
+      12,
+      13
+    ],
+    "hit": 1,
+    "reciprocal_rank": 1.0,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.459,
+    "pages": [
+      4
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.459,
+    "pages": [
+      4,
+      1,
+      4
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.3333333333333333,
+    "page_hit": 1
+  },
+  {
+    "case": "B2",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.459,
+    "pages": [
+      4,
+      1,
+      4,
+      13,
+      16
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.3333333333333333,
+    "page_hit": 1
+  },
+  {
+    "case": "B3",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.404,
+    "pages": [
+      16
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B3",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.404,
+    "pages": [
+      16,
+      14,
+      5
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "B3",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.404,
+    "pages": [
+      16,
+      14,
+      5,
+      12,
+      14
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "B4",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.349,
+    "pages": [
+      16
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B4",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.349,
+    "pages": [
+      16,
+      14,
+      14
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B4",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.349,
+    "pages": [
+      16,
+      14,
+      14,
+      2,
+      16
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B5",
+    "variant": "400/50",
+    "k": 1,
+    "ms": 0.509,
+    "pages": [
+      14
+    ],
+    "hit": 0,
+    "reciprocal_rank": 0,
+    "page_hit": 0
+  },
+  {
+    "case": "B5",
+    "variant": "400/50",
+    "k": 3,
+    "ms": 0.509,
+    "pages": [
+      14,
+      13,
+      14
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  },
+  {
+    "case": "B5",
+    "variant": "400/50",
+    "k": 5,
+    "ms": 0.509,
+    "pages": [
+      14,
+      13,
+      14,
+      13,
+      3
+    ],
+    "hit": 1,
+    "reciprocal_rank": 0.5,
+    "page_hit": 1
+  }
+]
