@@ -29,7 +29,7 @@ async def guard(request, call_next):
         path = "/papers"
     if path in LIMITS and request.method != "OPTIONS":
         if not request.headers.get("Authorization"):
-            return JSONResponse({"detail": "Sign in with Google."}, 401)
+            return JSONResponse({"detail": "Sign in to continue."}, 401)
         peer = request.client.host if request.client else "unknown"
         if not admit(path, peer):
             return JSONResponse({"detail": "Too many requests. Retry in one minute."},

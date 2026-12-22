@@ -1,3 +1,4 @@
+import Account from "./Account"
 import { useState, useRef, useEffect, useEffectEvent } from "react"
 import { Toast } from "./Toast"
 import { useToast } from "./useToast"
@@ -300,10 +301,7 @@ export default function App({ account, signOut }) {
             AI-powered paper Q&A
           </div>
 
-          <div className="account">
-            <span title={account.user.email}>{account.user.email}</span>
-            <button onClick={signOut}>Sign out</button>
-          </div>
+          <Account user={account.user} signOut={signOut} />
 
           {/* Upload */}
           <div

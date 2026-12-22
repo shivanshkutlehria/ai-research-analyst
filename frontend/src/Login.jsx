@@ -1,77 +1,175 @@
 import { useEffect, useState } from "react"
-import { createClient } from "@supabase/supabase-js"
+import { client, home, initialFlow } from "./auth"
 import App from "./App"
 
-const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-const client = url?.startsWith("https://") && key?.startsWith("sb_publishable_")
-  ? createClient(url, key, { auth: { flowType: "pkce" } })
-  : null
-const callbackError = new URLSearchParams(location.search).has("error") ||
-  new URLSearchParams(location.hash.slice(1)).has("error")
+const titles = {
+  start: "Your research library",
+  login: "Welcome back",
+  signup: "Create your account",
+  forgot: "Forgot your password?",
+  reset: "Set a new password",
+}
+const verify = "If this address needs verification, check your inbox. Open the link in this browser or sign in if already registered."
+
+function Password({ confirm, creating }) {
+  const [visible, setVisible] = useState(false)
+  const name = confirm ? "confirm" : "password"
+  const label = confirm ? "Confirm password" : "Password"
+  return <div>
+    <label htmlFor={name}>{label}</label>
+    <div className="secret">
+      <input id={name} name={name} type={visible ? "text" : "password"} required
+        autoComplete={creating ? "new-password" : "current-password"} />
+      <button type="button" aria-label={(visible ? "Hide " : "Show ") + label.toLowerCase()}
+        onClick={() => setVisible(!visible)}>{visible ? "Hide" : "Show"}</button>
+    </div>
+  </div>
+}
 
 export default function Login() {
   const [session, setSession] = useState(undefined)
+  const [mode, setMode] = useState("start")
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState(callbackError ? "Sign-in cancelled or unsuccessful. Please retry." : "")
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [email, setEmail] = useState("")
+  const creating = mode === "signup" || mode === "reset"
 
   useEffect(() => {
     if (!client) return
-    const { data } = client.auth.onAuthStateChange((event, next) => {
-      setSession(next)
-      if (event === "SIGNED_IN" || event === "SIGNED_OUT") setError("")
+    let active = true
+    let subscription
+    initialFlow.then(flow => {
+      if (!active) return
+      if (flow.error) setError(flow.error)
+      subscription = client.auth.onAuthStateChange((event, next) => {
+        setSession(next)
+        const resetUser = sessionStorage.getItem("analyst-reset-user")
+        if (resetUser && next?.user.id === resetUser) setMode("reset")
+        else if (resetUser || event === "SIGNED_OUT") {
+          sessionStorage.removeItem("analyst-reset-user")
+          setMode("start")
+          if (!next && resetUser && event !== "SIGNED_OUT") setError("Your reset session expired. Request another link.")
+        }
+        if (event === "SIGNED_IN" || event === "SIGNED_OUT") setError("")
+      }).data.subscription
     })
-    return () => data.subscription.unsubscribe()
+    return () => { active = false; subscription?.unsubscribe() }
   }, [])
 
-  async function signIn() {
+  function go(next, message = "") {
+    setMode(next)
+    setError("")
+    setNotice(message)
+  }
+
+  async function signOut() {
+    const { error } = await client.auth.signOut({ scope: "local" })
+    if (error) throw error
+    setEmail("")
+    go("start")
+  }
+
+  async function run(action) {
+    if (pending) return
     setPending(true)
     setError("")
+    setNotice("")
     try {
-      const { error } = await client.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: window.location.origin + "/",
-          queryParams: { prompt: "select_account" },
-        },
-      })
-      if (error) throw error
-    } catch {
-      setError("Could not start Google sign-in. Please retry.")
+      await action()
+    } catch (err) {
+      if (err.status === 429) setError("Too many attempts. Wait a few minutes and try again.")
+      else if (err.code === "invalid_credentials") setError("Incorrect email or password.")
+      else if (err.code === "email_not_confirmed") setError("Verify your email before signing in.")
+      else if (err.code === "weak_password") setError("Choose a stronger password.")
+      else if (err.code === "same_password") setError("Choose a different password.")
+      else if (err.code === "user_already_exists") go("login", verify)
+      else if (mode === "reset") setError("Could not reset your password. Request a fresh link and try again.")
+      else setError("Could not complete your request. Check your connection and try again.")
+    } finally {
       setPending(false)
     }
   }
 
-  async function signOut() {
-    try {
-      const { error } = await client.auth.signOut({ scope: "local" })
-      if (error) throw error
-    } catch {
-      setError("Sign-out failed. Check your connection and try again.")
-    }
+  async function google() {
+    const { error } = await client.auth.signInWithOAuth({
+      provider: "google", options: { redirectTo: home, queryParams: { prompt: "select_account" } },
+    })
+    if (error) throw error
   }
 
-  if (session) return <>
+  function submit(event) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const password = fields.get("password")
+    const name = fields.get("name")?.trim()
+    const address = email.trim()
+    setNotice("")
+    if (mode === "signup" && !name) return setError("Enter your full name.")
+    if (creating && password.length < 8) return setError("Use at least 8 characters.")
+    if (creating && password !== fields.get("confirm")) return setError("Passwords do not match.")
+    run(async () => {
+      if (mode === "forgot") {
+        const { error } = await client.auth.resetPasswordForEmail(address, { redirectTo: home + "?reset=1" })
+        if (error) throw error
+        go("login", "If the account exists, open the reset email in this browser.")
+      } else if (mode === "reset") {
+        const { error } = await client.auth.updateUser({ password })
+        if (error) throw error
+        await signOut()
+        go("login", "Password updated. Sign in with your new password.")
+      } else if (mode === "signup") {
+        const { data, error } = await client.auth.signUp({
+          email: address, password, options: { data: { full_name: name }, emailRedirectTo: home },
+        })
+        if (error) throw error
+        if (!data.session) go("login", verify)
+      } else {
+        const { error } = await client.auth.signInWithPassword({ email: address, password })
+        if (error) throw error
+      }
+    })
+  }
+
+  if (session && mode !== "reset") return <>
     {error && <div role="alert">{error}</div>}
-    <App key={session.user.id} account={session} signOut={signOut} />
+    <App key={session.user.id} account={session} signOut={() => run(signOut)} />
   </>
 
   return <main className="login">
     <section>
-      <svg width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true">
-        <rect width="44" height="44" rx="12" fill="#4f46e5"/>
-        <g stroke="white" strokeWidth="2" strokeLinecap="round">
-          <path d="M18 32h-6V11h15v5M16 16h6M16 20h3"/>
-          <circle cx="26" cy="26" r="6"/><path d="m30 30 5 5"/>
-        </g>
-      </svg>
-      <h1>Research Analyst</h1>
-      <p>Sign in to upload research papers and ask questions about them.</p>
-      {!client ? <p role="alert">Google sign-in has not been configured yet.</p>
+      <header><span aria-hidden="true">▤</span> Research Analyst</header>
+      <h1>{titles[mode]}</h1>
+      {!client ? <p role="alert">Authentication is not configured.</p>
         : session === undefined ? <p>Checking your session…</p>
-        : <button disabled={pending} onClick={signIn}>{pending ? "Connecting…" : "Continue with Google"}</button>}
+        : <fieldset disabled={pending} aria-busy={pending}>
+          {mode === "start" && <p>Ask questions about a paper and check each answer against the original passages.</p>}
+          {["start", "login", "signup"].includes(mode) && <>
+            <button className="google" onClick={() => run(google)}>
+              <b aria-hidden="true">G</b> Continue with Google
+            </button>
+            <div className="divider">or use email</div>
+          </>}
+          {mode === "start" ? <button className="primary" onClick={() => go("login")}>Sign up or login</button>
+            : <form key={mode} onSubmit={submit}>
+              {mode === "forgot" && <p>Enter your email to request a password reset link.</p>}
+              {mode === "signup" && <label>Full name<input required name="name" maxLength={100} autoComplete="name" /></label>}
+              {mode !== "reset" && <label>Email address<input type="email" name="email" autoComplete="email" required
+                value={email} onChange={e => setEmail(e.target.value)} /></label>}
+              {mode !== "forgot" && <Password creating={creating} />}
+              {creating && <><small>Use at least 8 characters.</small><Password creating confirm /></>}
+              {mode === "login" && <button type="button" onClick={() => go("forgot")}>Forgot password?</button>}
+              <button className="primary">{pending ? "Please wait…" :
+                { login: "Sign in", signup: "Create account", forgot: "Send reset link", reset: "Update password" }[mode]}</button>
+              {mode === "login" && <button type="button" onClick={() => go("signup")}>New here? Create account</button>}
+              {mode === "signup" && <button type="button" onClick={() => go("login")}>Already registered? Sign in</button>}
+              {mode === "forgot" && <button type="button" onClick={() => go("login")}>Back to sign in</button>}
+              {mode === "reset" && <button type="button" onClick={() => run(signOut)}>Cancel and sign out</button>}
+            </form>}
+        </fieldset>}
       {error && <p role="alert">{error}</p>}
-      <small>Use non-confidential papers only. Sign out to switch Google accounts.</small>
+      {(notice || pending) && <p role="status">{pending ? "Connecting…" : notice}</p>}
+      <footer>Use non-confidential papers only.</footer>
     </section>
   </main>
 }

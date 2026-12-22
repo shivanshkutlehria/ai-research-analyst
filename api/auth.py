@@ -18,7 +18,7 @@ def settings():
 
 
 async def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> UUID:
-    unauthorized = HTTPException(401, "Sign in with Google.", headers={"WWW-Authenticate": "Bearer"})
+    unauthorized = HTTPException(401, "Sign in to continue.", headers={"WWW-Authenticate": "Bearer"})
     if not credentials or not credentials.credentials.isascii():
         raise unauthorized
     url, key = settings()
@@ -31,7 +31,10 @@ async def current_user(credentials: HTTPAuthorizationCredentials | None = Depend
             raise unauthorized
         response.raise_for_status()
         user = response.json()
-        if user.get("is_anonymous") or user.get("app_metadata", {}).get("provider") != "google":
+        provider = user.get("app_metadata", {}).get("provider")
+        if user.get("is_anonymous") or provider not in ("google", "email"):
+            raise unauthorized
+        if provider == "email" and not user.get("email_confirmed_at"):
             raise unauthorized
         return UUID(user["id"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:

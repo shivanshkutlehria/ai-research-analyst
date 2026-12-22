@@ -269,6 +269,23 @@ class ApiTests(unittest.TestCase):
         self.verify.return_value = httpx.Response(200, request=httpx.Request("GET", "https://test.supabase.co"), json=user)
         self.assertEqual(self.client.get("/papers").status_code, 401)
 
+        user["email_confirmed_at"] = "2026-01-01T00:00:00Z"
+
+        def authenticate():
+            self.verify.return_value = httpx.Response(
+                200, request=httpx.Request("GET", "https://test.supabase.co"), json=user)
+
+        authenticate()
+        self.assertEqual(self.client.get("/papers").json()["papers"], [pid])
+        user["id"] = str(uuid4())
+        authenticate()
+        self.assertEqual(self.client.get("/papers").json()["papers"], [])
+        self.assertEqual(self.client.post("/ask", json={"paper_id": pid, "question": "test"}).status_code, 404)
+        self.assertEqual(self.client.delete("/papers/" + pid).status_code, 404)
+        user["is_anonymous"] = True
+        authenticate()
+        self.assertEqual(self.client.get("/papers").status_code, 401)
+
     def test_auth_rejections(self):
         self.verify.side_effect = None
         self.verify.return_value = httpx.Response(401)
