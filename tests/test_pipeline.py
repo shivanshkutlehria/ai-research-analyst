@@ -57,7 +57,7 @@ class PipelineTests(unittest.TestCase):
     @patch("core.agent.retrieve_chunks")
     def test_graph_preserves_ranking_but_deduplicates_page_list(self, retrieve, model):
         retrieve.return_value = [
-            Document(page_content=t, metadata={"page": p})
+            Document(page_content=t, metadata={"page": p, "paper_id": "paper-a"})
             for t, p in [("high", 5), ("medium", 2), ("low", 5)]]
         model.return_value.invoke.return_value = AIMessage(content="Grounded answer")
         result = agent.ask("Findings?", "paper-a")

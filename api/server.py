@@ -12,6 +12,7 @@ from typing import Annotated
 
 from api.limits import guard
 from api.work import ingestion, questions
+from core.evidence import Claim
 from core import archive, config, library, storage
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -90,6 +91,7 @@ class AskRequest(BaseModel):
 
 
 class AskResponse(BaseModel):
+    claims: list[Claim] = Field(default_factory=list)
     answer: str
     pages_searched: list[int]
     paper_id: str
@@ -219,6 +221,7 @@ async def ask_endpoint(request: AskRequest, user_id: UserId, chat_key: ChatKey =
 
     return AskResponse(
         answer=result["answer"],
+        claims=result.get("claims", []),
         pages_searched=result["pages_searched"],
         paper_id=request.paper_id,
     )

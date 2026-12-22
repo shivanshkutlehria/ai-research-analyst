@@ -102,7 +102,8 @@ class ApiTests(unittest.TestCase):
         for module in (ingest, retriever):
             self.enterContext(patch.object(module, "GoogleGenerativeAIEmbeddings", LocalEmbeddings))
         self.model = self.enterContext(patch.object(agent, "get_llm")).return_value
-        self.model.invoke.return_value = AIMessage(content="test answer")
+        self.model.invoke.return_value = AIMessage(
+            content='{"claims":[{"text":"First","page":1,"excerpt":"first study"}]}')
         self.enterContext(patch.dict(server.chat_histories, clear=True))
         self.enterContext(patch.dict(os.environ, SUPABASE_URL="https://test.supabase.co",
                                      SUPABASE_PUBLISHABLE_KEY="sb_publishable_test"))
@@ -166,6 +167,9 @@ class ApiTests(unittest.TestCase):
                 "question": "first?", "paper_id": paper, "session_id": session
             })
             self.assertEqual(response.status_code, 200)
+            if paper == first:
+                self.assertEqual(response.json()["claims"], [
+                    {"page": 1, "text": "First", "excerpt": "first study"}])
             return len(self.model.invoke.call_args.args[0])
 
         self.assertEqual(ask(a), 1)

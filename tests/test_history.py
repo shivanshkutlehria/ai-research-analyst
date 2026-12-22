@@ -8,10 +8,10 @@ from core import agent
 
 
 class HistoryTests(unittest.TestCase):
-    @patch("core.agent.retrieve_chunks", return_value=[Document(page_content="facts", metadata={"page": 1})])
+    @patch("core.agent.retrieve_chunks", return_value=[Document(page_content="facts in paper", metadata={"page": 1, "paper_id": "paper"})])
     @patch("core.agent.get_llm")
     def test_turns_are_unique_and_bounded(self, model, retrieve):
-        model.return_value.invoke.return_value = AIMessage(content="answer")
+        model.return_value.invoke.return_value = AIMessage(content='{"claims":[{"text":"Facts","page":1,"excerpt":"facts in paper"}]}')
         history = []
         for i in range(15):
             history = agent.ask(str(i), "paper", history)["chat_history"]

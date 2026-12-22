@@ -6,6 +6,8 @@ from core.retriever import retrieve_chunks, format_context
 from prompts.qa_prompt import QA_PROMPT
 import os
 import operator
+import re
+from core.evidence import ABSTAIN, Claim, validated_claims
 
 
 MAX_HISTORY_MESSAGES = 20  # Ten complete question/answer pairs
@@ -20,6 +22,7 @@ class AgentState(TypedDict):
     context: str
     pages_searched: list[int]
     answer: str
+    claims: list[Claim]
     chat_history: Annotated[list, operator.add]  # accumulates across turns
 
 
@@ -35,6 +38,7 @@ def get_llm():
         _llm = ChatGroq(
             model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
             temperature=0,
+            model_kwargs={"response_format": {"type": "json_object"}},
             timeout=25, max_retries=0,
         )
     return _llm
@@ -42,13 +46,28 @@ def get_llm():
 
 # ── Nodes ─────────────────────────────────────────────────────────────────────
 
+def retrieval_query(question, history):
+    # Only expand likely follow-ups, without another model call.
+    if history and re.search(
+        r"(?i)\b(it|its|they|their|them|this|that|those|these|he|she)\b|"
+        r"^\s*(and |what about |how about |why\?|explain more|tell me more)", question
+    ):
+        previous = next((m.content for m in reversed(history) if isinstance(m, HumanMessage)), "")
+        if previous:
+            return f"{question}\nPrevious question: {previous[:400]}"
+    return question
+
+
 def retrieve_node(state: AgentState) -> dict[str, Any]:
     """Fetch relevant chunks from ChromaDB."""
     chunks = retrieve_chunks(
-        question=state["question"],
+        question=retrieval_query(state["question"], state.get("chat_history", [])),
         paper_id=state.get("paper_id"),
         k=5
     )
+    chunks = [c for c in chunks if type(c.metadata.get("page")) is int
+              and c.metadata["page"] > 0 and c.page_content.strip()
+              and (not state.get("paper_id") or c.metadata.get("paper_id") == state["paper_id"])]
     context, pages = format_context(chunks)
     return {
         "retrieved_chunks": chunks,
@@ -68,7 +87,10 @@ def answer_node(state: AgentState) -> dict[str, Any]:
     # Include chat history for follow-up awareness
     messages = state.get("chat_history", []) + [HumanMessage(content=prompt_text)]
     response = get_llm().invoke(messages)
-    answer = response.content
+    claims = validated_claims(response.content, state["retrieved_chunks"])
+    if not claims:
+        return {"answer": ABSTAIN, "claims": []}
+    answer = "\n".join(f"{c.text} [Page {c.page}]" for c in claims)
 
     # Append this exchange to history
     new_history = [
@@ -78,6 +100,7 @@ def answer_node(state: AgentState) -> dict[str, Any]:
 
     return {
         "answer": answer,
+        "claims": claims,
         "chat_history": new_history
     }
 
@@ -149,6 +172,7 @@ def ask(question: str, paper_id: str = None, chat_history: list = None) -> dict:
     })
     return {
         "answer": result["answer"],
+        "claims": [c.model_dump() for c in result.get("claims", [])],
         "pages_searched": result["pages_searched"],
         "chat_history": result["chat_history"][-MAX_HISTORY_MESSAGES:]
     }

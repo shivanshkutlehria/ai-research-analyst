@@ -243,7 +243,7 @@ export default function App({ account, signOut }) {
       }, { headers, timeout: 60000 })
       if (data.paper_id !== selectedPaper) throw new Error("Unexpected paper")
       setMessages(prev => [...prev, {
-        role: "agent", text: data.answer, pages: data.pages_searched
+        role: "agent", text: data.answer, pages: data.pages_searched, claims: data.claims
       }])
     } catch (error) {
       setQuestion(text)
@@ -478,11 +478,24 @@ export default function App({ account, signOut }) {
                       padding: "12px 16px", fontSize: 14,
                       lineHeight: 1.7, color: "#1a1a2e"
                     }}>
-                      {msg.text}
+                      {msg.claims?.length ? msg.claims.map((claim, index) => (
+                        <div key={index} style={{ marginTop: index ? 12 : 0, overflowWrap: "anywhere" }}>
+                          {claim.text}
+                          <details>
+                            <summary style={{ cursor: "pointer", color: "#4338ca", fontWeight: 600, fontSize: 13 }}>
+                              Page {claim.page} · View evidence
+                            </summary>
+                            <blockquote style={{
+                              margin: "6px 0", padding: "8px 12px", background: "#f5f5ff",
+                              borderLeft: "3px solid #818cf8", whiteSpace: "pre-wrap"
+                            }}>{claim.excerpt}</blockquote>
+                          </details>
+                        </div>
+                      )) : msg.text}
                     </div>
                     {msg.pages?.length > 0 && (
                       <div style={{ display: "flex", gap: 4, marginTop: 6, flexWrap: "wrap", alignItems: "center" }}>
-                        <span style={{ fontSize: 11, color: "#aaa" }}>Pages:</span>
+                        <span style={{ fontSize: 11, color: "#aaa" }}>Pages searched</span>
                         {msg.pages.map(p => (
                           <span key={p} style={{
                             fontSize: 11, background: "#eeecff", color: "#4f46e5",

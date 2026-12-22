@@ -71,3 +71,32 @@ test("failed readiness prevents upload and lets the user retry", async ({ page }
   await page.getByText("API unavailable. Retry").click()
   await expect(page.getByText("Drop PDF here")).toBeVisible()
 })
+
+test("expand cited evidence separately from searched pages and show abstention", async ({ page }) => {
+  await page.route("https://api.invalid/**", async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/ready") return route.fulfill({ json: { status: "ready" } })
+    if (path === "/papers") return route.fulfill({ json: { papers: ["id"], names: { id: "Cedar.pdf" } } })
+    const first = route.request().postDataJSON().question === "Growth?"
+    return route.fulfill({ json: {
+      paper_id: "id", pages_searched: [1, 2],
+      answer: first ? "37 mm [Page 2]" : "Insufficient evidence.",
+      claims: first ? [{ text: "37 mm", page: 2, excerpt: "Median growth was 37 mm." }] : []
+    } })
+  })
+  await page.goto("/")
+  await page.getByText("Continue with Google").click()
+  await page.getByText(/Cedar\.pdf/).first().click()
+  const input = page.getByRole("textbox")
+  await input.fill("Growth?")
+  await input.press("Enter")
+  await expect(page.getByText("Pages searched")).toBeVisible()
+  const quote = page.getByText("Median growth was 37 mm.")
+  await expect(quote).toBeHidden()
+  await page.getByText("Page 2 · View evidence").click()
+  await expect(quote).toBeVisible()
+  await expect(page.getByText("Page 1 · View evidence")).toHaveCount(0)
+  await input.fill("Price?")
+  await input.press("Enter")
+  await expect(page.getByText("Insufficient evidence.")).toBeVisible()
+})
