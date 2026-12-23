@@ -27,11 +27,22 @@ function Results({ report, label }) {
           return <section key={paper_id}>
             <strong>{letter(i)} · {label(paper_id)}</strong>
             {item ? <>
-              <p>{item.text}</p>
+              {item.presentation === "illustrative" && <strong>Illustrative results</strong>}
+              {item.presentation === "quotation"
+                ? <details>
+                    <summary>Direct quotation · Page {item.page}</summary>
+                    <blockquote>{item.text}</blockquote>
+                  </details>
+                : <p>{item.text}</p>}
               <details>
                 <summary>Page {item.page} · View evidence</summary>
                 <blockquote>{item.excerpt}</blockquote>
               </details>
+              {item.additional?.map((citation, n) => <details key={n}>
+                <summary>Page {citation.page} · {citation.role === "qualification"
+                  ? "Read qualification" : "More evidence"}</summary>
+                <blockquote>{citation.excerpt}</blockquote>
+              </details>)}
             </> : candidate ? <>
               <p>No verified answer. Check this suggested passage for relevance.</p>
               <details>

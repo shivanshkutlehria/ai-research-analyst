@@ -126,7 +126,7 @@ class ApiTests(unittest.TestCase):
 
         ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
         payload = {"question": QUESTION, "paper_ids": ids}
-        entry = dict(source=1, page=1, text="first study", excerpt="first study")
+        entry = dict(source=1, page=1, text="first study", excerpt="first study", additional=[], presentation="answer")
         row = dict(topic="Methods", evidence=[dict(source=1, passage_id="A1", text="first study")], comparison="")
         self.model.invoke.side_effect = [
             AIMessage(content="private broken output"),
@@ -184,7 +184,7 @@ class ApiTests(unittest.TestCase):
         import json
         ids = [self.upload(pdf(t)).json()["paper_id"] for t in ("first study", "second study")]
         row = {"topic": "Results", "comparison": "A and B differ.",
-               "evidence": [{"source": i, "text": text, "page": 1, "excerpt": text}
+               "evidence": [{"source": i, "text": text, "page": 1, "excerpt": text, "additional": [], "presentation": "answer"}
                             for i, text in enumerate(["first study", "second study"], 1)]}
         payload = {"question": "Compare studies", "paper_ids": ids}
         draft = dict(row, evidence=[dict(source=1, passage_id="A1", text="first study"),

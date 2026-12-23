@@ -16,9 +16,10 @@ from langchain_chroma import Chroma
 from langchain_core.embeddings import Embeddings
 
 from core.adaptive import plan, select
-from core.comparison import compare
+from core.comparison import compare, generate
 from core.ingest import chunk_documents, extract_text_from_pdf, section_chunks
 from core.overview import QUESTION, TOPICS
+from core.qualification import notices
 
 
 class LocalWords(Embeddings):
@@ -53,6 +54,8 @@ MARKERS = [
 
 
 def exercise(store, order, expected, indexed):
+    simulated_copies = []
+
     def oracle(messages):
         passages = json.loads(messages[-1].content)["passages"]
         rows = []
@@ -69,9 +72,31 @@ def exercise(store, order, expected, indexed):
                     None,
                 )
                 if hit:
-                    entries.append({"passage_id": hit["passage_id"], "text": marker})
+                    # Simulate the five problematic cells from the screenshot with
+                    # real passage text, not a claim to have the original LLM draft.
+                    copy = expected[pid] == MARKERS[0] or j == 0
+                    if copy:
+                        assert len(hit["text"]) > 140
+                        simulated_copies.append((topic, hit["passage_id"], marker))
+                    entries.append(
+                        {"passage_ids": [hit["passage_id"]], "text": hit["text"] if copy else marker}
+                    )
             rows.append({"topic": topic, "comparison": "", "evidence": entries})
         print("Passage characters", sum(len(p["text"]) for p in passages))
+        return Mock(content=json.dumps({"findings": rows}))
+
+    def rewrite(messages):
+        payload = json.loads(messages[-1].content)
+        slots = payload["missing"]
+        assert len(slots) == len(simulated_copies) == 5
+        rows = []
+        for topic in TOPICS:
+            entries = []
+            for t, pid, marker in simulated_copies:
+                if topic == t:
+                    assert any(s["topic"] == topic and pid in s["allowed"] for s in slots)
+                    entries.append({"text": marker, "passage_ids": [pid]})
+            rows.append({"topic": topic, "evidence": entries, "comparison": ""})
         return Mock(content=json.dumps({"findings": rows}))
 
     with (
@@ -79,17 +104,59 @@ def exercise(store, order, expected, indexed):
         patch("core.agent.get_llm") as model,
     ):
         model.return_value.invoke.side_effect = oracle
+        model.return_value.bind.return_value.invoke.side_effect = rewrite
         report = compare(QUESTION, order)
+        model.return_value.bind.return_value.invoke.assert_called_once()
         model.return_value.invoke.assert_called_once()
     for j, row in enumerate(report.findings):
         print(row.topic, [(item.source, item.page) for item in row.evidence])
         assert len(row.evidence) == 2
+        assert row.comparison
+        if row.topic == "Key findings":
+            assert sum(e.presentation == "illustrative" for e in row.evidence) == 1
         for item in row.evidence:
             pid = order[item.source - 1]
             assert expected[pid][j] in " ".join(item.excerpt.split())
             assert any(
                 item.page == c.metadata["page"] and item.excerpt in c.page_content for c in indexed[pid]
             )
+
+
+def replay_incident(order, indexed, ieee):
+    """Stress the validator separately from retrieval with real table and qualification text."""
+    groups = []
+    warnings = []
+    entries = []
+    for n, pid in enumerate(order):
+        docs = indexed[pid]
+        marker = "Accuracy 0.86" if pid == ieee else "smartphones were the most often"
+        hit = next(c for c in docs if marker in " ".join(c.page_content.split()))
+        groups.append(
+            [hit.model_copy(update={"metadata": {**hit.metadata, "topics": ["Key findings"]}})]
+        )
+        warnings.append(notices(docs))
+        text = "Accuracy 0.86" if pid == ieee else "Smartphones were the most often used devices."
+        entries.append({"passage_ids": ["AB"[n] + "1"], "text": text})
+    row = {
+        "topic": "Key findings",
+        "comparison": "The pilot achieved 0.86 accuracy.",
+        "evidence": entries,
+    }
+    with patch("core.agent.get_llm") as model:
+        model.return_value.invoke.return_value.content = json.dumps({"findings": [row]})
+        result = generate([], groups, True, warnings)[2]
+        model.return_value.invoke.assert_called_once()
+    assert len(result.evidence) == 2
+    item = next(e for e in result.evidence if order[e.source - 1] == ieee)
+    pages = [item.page, *(c.page for c in item.additional)]
+    print("Illustrative table and caveats", pages)
+    assert item.presentation == "illustrative" and item.page == 7
+    assert 6 in pages and 8 in pages
+    assert "0.86" not in item.text + result.comparison
+    assert all(
+        any(c.page == d.metadata["page"] and c.excerpt in d.page_content for d in indexed[ieee])
+        for c in item.additional
+    )
 
 
 def run(paths):
@@ -123,6 +190,7 @@ def run(paths):
             assert len(hits) == 1 and "20" in hits[0].page_content
             for order in (ids, ids[::-1]):
                 exercise(store, order, expected, indexed)
+                replay_incident(order, indexed, ids[1])
         finally:
             store.delete_collection()
 

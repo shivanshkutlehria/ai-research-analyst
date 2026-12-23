@@ -128,8 +128,10 @@ class ComparisonTests(TestCase):
         self.assertEqual([e.source for e in result.evidence], [1])
         self.assertEqual(result.comparison, "")
 
-    def test_long_copied_passage_is_not_an_answer(self):
+    def test_long_copied_passage_is_disclosed_as_a_quotation(self):
         text = "Journal issue information and historical context. " * 4
         groups = [[Document(page_content=text, metadata={"page": 1})]]
         row = dict(topic="Methods", comparison="", evidence=[dict(passage_id="A1", text=text)])
-        self.assertEqual(validated_findings(json.dumps({"findings": [row]}), groups), [])
+        item = validated_findings(json.dumps({"findings": [row]}), groups)[0].evidence[0]
+        self.assertEqual(item.presentation, "quotation")
+        self.assertEqual(item.text, text.strip())

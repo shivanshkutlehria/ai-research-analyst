@@ -127,8 +127,11 @@ def rank(c, topic, semantic, question):
     return score + min(3, len(terms.intersection(text.split())))
 
 
-def select(store, pid, vectors, question, limit=8):
+def select(store, pid, vectors, question, limit=8, *, qualifications=None):
     docs = catalog(store, pid) if "general" not in vectors else []
+    if qualifications is not None and "findings" in vectors:
+        from core.qualification import notices
+        qualifications.extend(notices(docs))
     buckets = []
     for topic, vector in vectors.items():
         hits = store.similarity_search_by_vector(vector, k=8, filter={"paper_id": pid})
