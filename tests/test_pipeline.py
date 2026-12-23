@@ -49,7 +49,11 @@ class PipelineTests(unittest.TestCase):
 
     @patch("core.retriever.get_vectorstore")
     def test_retrieval_scopes_search_before_ranking(self, store):
+        store.return_value.get.return_value = dict(documents=[], metadatas=[])
         retriever.retrieve_chunks("result", "paper-a", k=3)
+        self.assertEqual(store.return_value.similarity_search_by_vector.call_args.kwargs["filter"],
+                         {"paper_id": "paper-a"})
+        retriever.retrieve_chunks("context", "paper-a", k=3)
         store.return_value.as_retriever.assert_called_once_with(
             search_kwargs={"k": 3, "filter": {"paper_id": "paper-a"}})
 

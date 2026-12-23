@@ -17,10 +17,13 @@ function Results({ report, label }) {
     {!report.findings.length && <p role="status">No verifiable evidence found. Try a narrower question.</p>}
     {report.findings.map((row, index) => <article key={index}>
       <h3>{row.topic}</h3>
-      <p>{row.comparison || "Insufficient verified evidence for a synthesis. Review the passages below."}</p>
+      <p>{row.comparison || (row.evidence.length >= 2
+        ? "No joint summary passed validation. Compare the individual answers below."
+        : "A joint summary needs answers from at least two papers.")}</p>
       <div className="source-grid">
         {report.sources.map(({ paper_id }, i) => {
           const item = row.evidence.find(entry => entry.source === i + 1)
+          const candidate = report.candidates?.find(c => c.source === i + 1 && c.topic === row.topic)
           return <section key={paper_id}>
             <strong>{letter(i)} · {label(paper_id)}</strong>
             {item ? <>
@@ -28,6 +31,12 @@ function Results({ report, label }) {
               <details>
                 <summary>Page {item.page} · View evidence</summary>
                 <blockquote>{item.excerpt}</blockquote>
+              </details>
+            </> : candidate ? <>
+              <p>No verified answer. Check this suggested passage for relevance.</p>
+              <details>
+                <summary>Page {candidate.page} · Review suggestion</summary>
+                <blockquote>{candidate.excerpt}</blockquote>
               </details>
             </> : <p>No verified passage for this topic.</p>}
           </section>

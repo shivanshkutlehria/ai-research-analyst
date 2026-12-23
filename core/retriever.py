@@ -24,6 +24,10 @@ def retrieve_chunks(question: str, paper_id: str = None, k: int = 5) -> list:
     """
     vectorstore = get_vectorstore()
 
+    from core.adaptive import intents, plan, select
+    if paper_id and intents(question):
+        return select(vectorstore, paper_id, plan(vectorstore, question), question, limit=k)
+
     search_kwargs = {"k": k}
     if paper_id:
         search_kwargs["filter"] = {"paper_id": paper_id}

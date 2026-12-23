@@ -65,10 +65,20 @@ def chunk_documents(docs: list[Document]) -> list[Document]:
     return chunks
 
 
+def section_chunks(docs):
+    from core.sections import clean_pages, sections
+
+    chunks = chunk_documents(list(sections(clean_pages(docs))))
+    if not chunks:
+        raise InvalidPDF("No usable text after removing repeated headers.")
+    for position, chunk in enumerate(chunks):
+        chunk.metadata["position"] = position
+    return chunks
+
+
 def ingest_paper(pdf_path: str, source: str | None = None) -> str:
     docs = extract_text_from_pdf(pdf_path, source)
     paper_id = docs[0].metadata["paper_id"]
-    chunks = chunk_documents(docs)
     store = Chroma(
         collection_name="papers",
         embedding_function=GoogleGenerativeAIEmbeddings(
@@ -76,9 +86,12 @@ def ingest_paper(pdf_path: str, source: str | None = None) -> str:
         ),
         client=get_client(),
     )
-    # Stable IDs make a retry after a partial batch safe.
+    # Preserve the original splitter for duplicate and partially indexed legacy PDFs.
+    saved = store.get(where={"paper_id": paper_id}, include=["metadatas"])
+    existing = set(saved["ids"])
+    legacy = existing and any(m.get("index_version") != 2 for m in saved["metadatas"])
+    chunks = chunk_documents(docs) if legacy else section_chunks(docs)
     ids = [f"{paper_id}:{i}" for i in range(len(chunks))]
-    existing = set(store.get(where={"paper_id": paper_id}, include=[])["ids"])
     missing = [i for i, key in enumerate(ids) if key not in existing]
     for offset in range(0, len(missing), 64):
         batch = missing[offset:offset + 64]

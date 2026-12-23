@@ -24,6 +24,7 @@ class ComparisonTests(TestCase):
     def test_one_embedding_per_question_and_no_unrelated_content(self, get_store, model):
         store = get_store.return_value
         store.embeddings.embed_query.return_value = [1.0, 0.0]
+        store.get.return_value = dict(documents=[], metadatas=[])
         store.similarity_search_by_vector.return_value = [
             Document(page_content="Other paper", metadata={"page": 1, "paper_id": "outside"})]
         ids = ["a", "b", "c", "d"]
@@ -43,6 +44,7 @@ class ComparisonTests(TestCase):
         store = get_store.return_value
         store.similarity_search_by_vector.return_value = [
             Document(page_content="Generic background", metadata={"page": 2, "paper_id": "b"})]
+        store.embeddings.embed_documents.return_value = [[1.0]] * 4
         quote = "These values are illustrative placeholders."
         text = "VIII. RESULTS\n" + quote * 5
         store.get.side_effect = [
@@ -54,12 +56,13 @@ class ComparisonTests(TestCase):
                    evidence=[dict(source=i, text=quote, passage_id="B1") for i in (1, 2)])
         model.return_value.invoke.return_value.content = json.dumps({"findings": [row]})
         report = compare(QUESTION, ["a", "b"])
-        self.assertEqual([s.pages_searched for s in report.sources], [[], [2, 6, 8]])
+        self.assertEqual([s.pages_searched for s in report.sources], [[], [6, 8]])
         self.assertEqual([r.topic for r in report.findings], list(TOPICS))
         self.assertEqual(report.findings[2].comparison, "")
         self.assertEqual([e.source for e in report.findings[2].evidence], [2])
         self.assertEqual(report.findings[3].evidence, [])
-        store.embeddings.embed_query.assert_called_once_with(QUESTION)
+        store.embeddings.embed_documents.assert_called_once()
+        self.assertEqual(len(store.embeddings.embed_documents.call_args.args[0]), 4)
         model.return_value.invoke.assert_called_once()
         self.assertEqual([c.kwargs["where"] for c in store.get.call_args_list],
                          [{"paper_id": "a"}, {"paper_id": "b"}])
@@ -111,3 +114,22 @@ class ComparisonTests(TestCase):
             self.assertEqual(retry_seconds(value), 60)
         with patch("core.comparison_limits.time.time", return_value=0):
             self.assertEqual(retry_seconds("Thu, 01 Jan 1970 00:00:12 GMT"), 12)
+
+    @patch("core.agent.get_llm")
+    def test_wrong_topic_is_removed_and_summary_withheld(self, model):
+        from core.comparison import generate
+
+        groups = [[Document(page_content="Study protocol details.", metadata={
+            "page": 1, "topics": [topic]})] for topic in ("Methods", "Limitations")]
+        row = dict(topic="Methods", comparison="Both used the same protocol.",
+                   evidence=[dict(passage_id=pid, text="Protocol described.") for pid in ("A1", "B1")])
+        model.return_value.invoke.return_value.content = json.dumps({"findings": [row]})
+        result = generate([], groups, True)[1]
+        self.assertEqual([e.source for e in result.evidence], [1])
+        self.assertEqual(result.comparison, "")
+
+    def test_long_copied_passage_is_not_an_answer(self):
+        text = "Journal issue information and historical context. " * 4
+        groups = [[Document(page_content=text, metadata={"page": 1})]]
+        row = dict(topic="Methods", comparison="", evidence=[dict(passage_id="A1", text=text)])
+        self.assertEqual(validated_findings(json.dumps({"findings": [row]}), groups), [])
