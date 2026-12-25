@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 import json
 from uuid import UUID, uuid4
-from fastapi import Depends
+from fastapi import Depends, Request
 from api import auth
 import logging
 from collections import OrderedDict
@@ -39,6 +39,7 @@ app.middleware("http")(guard)
 async def observe(request, call_next):
     started = monotonic()
     request_id = uuid4().hex
+    request.state.trace_id = request_id
     try:
         response = await call_next(request)
     except Exception as exc:
@@ -271,14 +272,14 @@ class CompareRequest(BaseModel):
     paper_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=2, max_length=4)
 
 
-def compare_owned(owner, ids, question):
+def compare_owned(owner, ids, question, trace_id):
     if not all(library.owns(owner, pid) for pid in ids):
         raise HTTPException(404, "Paper not found.")
-    return compare(question, ids)
+    return compare(question, ids, trace_id)
 
 
 @app.post("/compare", response_model=Report)
-async def compare_endpoint(request: CompareRequest, user_id: UserId):
+async def compare_endpoint(request: CompareRequest, user_id: UserId, http: Request):
     ids = request.paper_ids
     if len(set(ids)) != len(ids) or not request.question.strip():
         raise HTTPException(400, "Choose distinct papers and enter a question.")
@@ -290,7 +291,7 @@ async def compare_endpoint(request: CompareRequest, user_id: UserId):
     keys = {(owner, group, None, pid) for pid in ids}
     in_flight.update(keys)
     try:
-        return await questions.run(compare_owned, owner, ids, request.question.strip())
+        return await questions.run(compare_owned, owner, ids, request.question.strip(), http.state.trace_id)
     except HTTPException:
         raise
     except ComparisonLimited as exc:

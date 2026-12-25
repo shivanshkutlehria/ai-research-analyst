@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core import slots
 from core.adaptive import plan, select
 from core.comparison_limits import ComparisonLimited, check_cooldown, invoke_once
 from core.evidence import Claim, numbers
@@ -60,6 +61,7 @@ class Candidate(BaseModel):
 
 
 class Report(BaseModel):
+    incomplete: bool = False
     candidates: list[Candidate] = Field(default_factory=list)
     sources: list[Source]
     findings: list[Finding]
@@ -173,6 +175,9 @@ def validated_findings(content, groups, stats=None):
     try:
         draft = Draft.model_validate_json(content)
     except ValidationError as exc:
+        reason = exc.errors(include_input=False)[0]["type"]
+        if reason != "json_invalid":
+            stats["envelope_" + (reason if reason in ("missing", "too_long", "list_type", "model_type") else "other")] += 1
         stats[
             "invalid_json"
             if exc.errors(include_input=False)[0]["type"] == "json_invalid"
@@ -275,13 +280,35 @@ class ComparisonState(TypedDict, total=False):
     missing: list
     usage: dict
     started: float
+    store: object
+    vectors: dict
+    paper_ids: list
+    question: str
+    topics: tuple
+    extra_pages: list
+    retrieval_ms: int
+    request_id: str
+
+
+def batch_node(state):
+    accepted, stats, usage, extra_pages = slots.extract(state, verified_entry)
+    rows = [Finding(topic=t, comparison="", evidence=[]) for t in state["topics"]]
+    for name, (source, topic, _) in slots.grid(state["groups"], state["topics"]).items():
+        if name in accepted:
+            rows[state["topics"].index(topic)].evidence.append(accepted[name])
+    return {"rows": rows, "stats": stats, "usage": usage, "extra_pages": extra_pages}
+
 
 
 def draft_node(state):
     from core import agent
 
-    response = invoke_once(agent.get_llm(), state["messages"])
-    stats = Counter()
+    model = agent.get_llm()
+    options = slots.structured(model, slots.draft_schema())
+    start = monotonic()
+    response = invoke_once(model.bind(**options) if options else model, state["messages"])
+    stats = Counter(model_ms=round((monotonic()-start)*1000))
+    start = monotonic()
     rows = validated_findings(response.content, state["groups"], stats)
     missing = []
     if state["overview"]:
@@ -297,6 +324,7 @@ def draft_node(state):
                 ]
                 if ids and source not in accepted:
                     missing.append((row.topic, source, ids))
+    stats["validation_ms"] = round((monotonic()-start)*1000)
     meta = getattr(response, "response_metadata", None)
     if isinstance(meta, dict) and meta.get("finish_reason") == "length":
         stats["truncated"] += 1
@@ -310,14 +338,14 @@ def draft_node(state):
 
 
 def route(state):
-    # Do not retry a provider error, truncation, abstention, or entire failed response.
+    # Restrict a second attempt to known candidates. Never retry a provider error.
     stats = state["stats"]
     if (
         monotonic() - state["started"] < 35
         and state["missing"]
-        and any(r.evidence for r in state["rows"])
+        and state["messages"]
+        and (any(r.evidence for r in state["rows"]) or stats["invalid_envelope"])
         and not stats["truncated"]
-        and (stats["invalid_entry"] or stats["oversized_claim"] or stats["quotation"])
     ):
         return "repair"
     return "finalize"
@@ -329,11 +357,11 @@ def repair_node(state):
 
     stats = state["stats"]
     targets = {(t, i) for t, i, _ in state["missing"]}
-    slots = [{"topic": t, "allowed": ids} for t, _, ids in state["missing"]]
-    allowed = {pid for s in slots for pid in s["allowed"]}
+    requested = [{"topic": t, "allowed": ids} for t, _, ids in state["missing"]]
+    allowed = {pid for s in requested for pid in s["allowed"]}
     payload = json.loads(state["messages"][-1].content)
     payload["passages"] = [p for p in payload["passages"] if p["passage_id"] in allowed]
-    payload["missing"] = slots
+    payload["missing"] = requested
     messages = [
         SystemMessage(
             content=INSTRUCTIONS
@@ -344,7 +372,8 @@ Leave comparison empty. Omit unsupported claims. Use one sentence under 200 char
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ]
     try:
-        model = agent.get_llm().bind(timeout=10, max_tokens=1200)
+        base = agent.get_llm()
+        model = base.bind(timeout=10, max_tokens=1800, **slots.structured(base, slots.draft_schema()))
         response = invoke_once(model, messages)
     except (GroqError, ComparisonLimited, TimeoutError, ValueError) as exc:
         # A failed optional repair must never discard the original response.
@@ -380,7 +409,7 @@ def finalize_node(state):
             explicit = any(illustrative(t) for t in cited)
             findings = (
                 row.topic == "Key findings"
-                if state["overview"]
+                if state["overview"] or (state.get("topics") and row.topic in TOPICS)
                 else bool(
                     re.search(
                         r"result|finding|outcome|metric|accuracy|performance", row.topic, re.IGNORECASE
@@ -426,19 +455,26 @@ def build_comparison():
     graph.add_node("draft", draft_node)
     graph.add_node("repair", repair_node)
     graph.add_node("finalize", finalize_node)
-    graph.set_entry_point("draft")
+    graph.add_node("batch", batch_node)
+    graph.set_conditional_entry_point(lambda s: "batch" if s.get("topics") else "draft",
+                                      {"batch": "batch", "draft": "draft"})
+    graph.add_edge("batch", "finalize")
     graph.add_conditional_edges("draft", route, {"repair": "repair", "finalize": "finalize"})
     graph.add_edge("repair", "finalize")
-    graph.add_edge("finalize", END)
+    graph.add_node("synthesize", slots.synthesize)
+    graph.add_conditional_edges("finalize", lambda s: "synthesize" if s.get("topics") else "end",
+                                {"synthesize": "synthesize", "end": END})
+    graph.add_edge("synthesize", END)
     return graph.compile()
 
 
 workflow = build_comparison()
 
 
-def generate(messages, groups, overview, notices=None, started=None):
+def generate(messages, groups, overview, notices=None, started=None, *, context=None, sources=None):
     result = workflow.invoke(
         {
+            **(context or {}),
             "started": started or monotonic(),
             "messages": messages,
             "groups": groups,
@@ -448,24 +484,32 @@ def generate(messages, groups, overview, notices=None, started=None):
     )
     rows, stats, usage = result["rows"], result["stats"], result["usage"]
     accepted = sum(len(row.evidence) for row in rows)
+    if sources is not None and "extra_pages" in result:
+        for source, pages in zip(sources, result["extra_pages"], strict=True):
+            source.pages_searched = sorted(set(source.pages_searched) | pages)
+    coverage = [[int(any(e.source == i for e in r.evidence)) for i in range(1, len(groups)+1)]
+                for r in rows]
     log = logger.warning if stats or not accepted else logger.info
     log(
-        "Comparison chunks=%s accepted=%d diagnostics=%s input_tokens=%s output_tokens=%s",
+        "Comparison chunks=%s accepted=%d diagnostics=%s input_tokens=%s output_tokens=%s coverage=%s retrieval_ms=%s request_id=%s",
         [len(group) for group in groups],
         accepted,
         dict(stats),
         usage.get("input_tokens"),
         usage.get("output_tokens"),
+        coverage, result.get("retrieval_ms"), result.get("request_id"),
     )
-    if accepted:
+    if accepted or (result.get("topics") and stats["abstained"] and not any(
+        stats[k] for k in ("invalid_envelope", "invalid_json", "invalid_entry", "invalid_passage", "omitted")
+    )):
         return rows
     # A valid empty response to an arbitrary question is a legitimate abstention.
-    if not overview and not (stats.keys() - {"empty_row", "empty_draft"}):
+    if not overview and not (stats.keys() - {"empty_row", "empty_draft", "model_ms", "validation_ms"}):
         return []
     raise ComparisonOutputError()
 
 
-def compare(question, paper_ids):
+def compare(question, paper_ids, request_id=None):
     from core import retriever
 
     started = monotonic()
@@ -476,7 +520,7 @@ def compare(question, paper_ids):
     passages = []
     sources = []
     notices = []
-    for index, pid in enumerate(paper_ids, 1):
+    for pid in paper_ids:
         warnings = []
         chunks = select(store, pid, vectors, question, qualifications=warnings)
         notices.append(warnings)
@@ -484,15 +528,18 @@ def compare(question, paper_ids):
         sources.append(
             Source(paper_id=pid, pages_searched=sorted({c.metadata["page"] for c in chunks + warnings}))
         )
-        passages.extend(
+    batched = len(groups) >= 3
+    if not batched:
+        passages = [
             {
                 "topics": c.metadata["topics"],
                 "source": index,
                 "passage_id": passage_id(index, n),
                 "text": " ".join(c.page_content.split()),
             }
+            for index, chunks in enumerate(groups, 1)
             for n, c in enumerate(chunks, 1)
-        )
+        ]
     instructions = INSTRUCTIONS
     if is_overview(question):
         instructions += """
@@ -501,6 +548,7 @@ Use only passage IDs tagged for that topic. Check every source independently for
 Distinguish proposed methods and illustrative or placeholder results from measured
 outcomes. Preserve those qualifications in claims and synthesis. Keep claims concise."""
     findings = []
+    messages = []
     if passages:
         payload = json.dumps(
             {
@@ -511,15 +559,21 @@ outcomes. Preserve those qualifications in claims and synthesis. Keep claims con
             ensure_ascii=False,
         )
         messages = [SystemMessage(content=instructions), HumanMessage(content=payload)]
-        findings = generate(messages, groups, is_overview(question), notices, started)
+    if any(groups):
+        context = {"request_id": request_id, "retrieval_ms": round((monotonic()-started)*1000)}
+        if batched:
+            context.update(store=store, paper_ids=paper_ids, vectors=vectors, question=question,
+                           topics=slots.topics_for(vectors, is_overview(question)))
+        findings = generate(messages, groups, is_overview(question), notices, started,
+                            context=context, sources=sources)
     candidates = []
-    if is_overview(question):
+    if is_overview(question) or batched:
         for row in findings:
             used = {claim.source for claim in row.evidence}
             for i, group in enumerate(groups, 1):
                 if i in used:
                     continue
-                hit = next((c for c in group if row.topic in c.metadata["topics"]), None)
+                hit = next((c for c in group if row.topic == "Answer" or row.topic in c.metadata["topics"]), None)
                 if hit:
                     candidates.append(
                         Candidate(
@@ -529,4 +583,5 @@ outcomes. Preserve those qualifications in claims and synthesis. Keep claims con
                             excerpt=hit.page_content,
                         )
                     )
-    return Report(sources=sources, findings=findings, candidates=candidates)
+    return Report(sources=sources, findings=findings, candidates=candidates,
+                  incomplete=any(len(row.evidence) < len(groups) for row in findings))

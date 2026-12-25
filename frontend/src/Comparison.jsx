@@ -13,6 +13,7 @@ const letter = index => "ABCD"[index]
 function Results({ report, label }) {
   return <section aria-label="Comparison results">
     <h2>Comparison</h2>
+    {report.incomplete && <p role="status">Partial comparison. Some papers lack a verified answer. Review the suggested passages before drawing conclusions.</p>}
     <p>{report.question}</p>
     {!report.findings.length && <p role="status">No verifiable evidence found. Try a narrower question.</p>}
     {report.findings.map((row, index) => <article key={index}>

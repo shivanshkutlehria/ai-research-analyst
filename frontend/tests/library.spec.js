@@ -115,6 +115,7 @@ test("compare duplicate filenames, inspect evidence and reset selection", async 
     expect(question).toContain("study designs")
     return route.fulfill({json: {
       sources: paper_ids.map(paper_id => ({paper_id, pages_searched:[1]})),
+      incomplete: true,
       candidates: [{source:2, topic:"Design", page:2, excerpt:"A related study design."}],
       findings: [{topic:"Design", comparison:"", evidence:[
         {source:1, page:1, text:"Randomized", excerpt:"Subjects were randomly assigned.",
@@ -136,6 +137,7 @@ test("compare duplicate filenames, inspect evidence and reset selection", async 
   await expect(page.getByText("Subjects were randomly assigned.")).toBeVisible()
   await page.getByText("Page 2 · More evidence").click()
   await expect(page.getByText("Assignment used a random seed.")).toBeVisible()
+  await expect(page.getByText(/Partial comparison/)).toBeVisible()
   await expect(page.getByText(/No verified answer/)).toBeVisible()
   await page.getByText("Page 2 · Review suggestion").click()
   await expect(page.getByText("A related study design.")).toBeVisible()
