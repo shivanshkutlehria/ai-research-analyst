@@ -30,3 +30,5 @@ From the repository root run `uv sync --locked` and `uv run uvicorn api.server:a
 See [Milestone 4](MILESTONE-4.md) for checks, deployment secrets and recovery. The original milestone notes describe earlier releases. The web API now requires a Supabase bearer token for paper and chat operations.
 
 [Milestone 5 · Retrieval benchmark and answer review](MILESTONE-5.md)
+
+[Milestone 8.2 · Multi-paper RAG evaluation and performance benchmarking](MILESTONE-8.2.md)

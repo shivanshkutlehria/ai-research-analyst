@@ -1,0 +1,20 @@
+{
+  "sample": {
+    "sha256": "a9b78223f7f2e3fb06defcebe9585ed6ea867aa86b823f2ac0c59d911a1b859c",
+    "targets": [[4,"Do students engage"],[1,"semi-structured interview"],[5,"smartphones were the most often"],[9,"small number of participants"]]
+  },
+  "ieee": {
+    "sha256": "e912fd2ebb04d56e168ffa959b02ef885ad1d99fc7622de7161156bf1ad2b9cf",
+    "targets": [[1,"This paper proposes a"],[4,"system operationalizes learning"],[6,"illustrative/sample"],[8,"pilot is underpowered"]]
+  },
+  "rag": {
+    "arxiv": "2005.11401",
+    "sha256": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+    "targets": [[1,"We explore a general-purpose"],[3,"We use BART-large"],[1,"three open domain QA tasks"],[18,"different Wikipedia dump"]]
+  },
+  "prompt": {
+    "arxiv": "2104.08691",
+    "sha256": "393e99b5e9d599f2fc9c85b425f168de15da2ca3d2d65af27d799e41fffc0d60",
+    "targets": [[1,"we explore “prompt tuning"],[4,"prompt length of 100 tokens"],[1,"closes the gap"],[6,"we did not find our learned prompts"]]
+  }
+}
