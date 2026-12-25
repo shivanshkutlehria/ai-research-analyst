@@ -9,6 +9,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from core.adaptive import LABELS, QUERIES, select
 from core.comparison_limits import ComparisonLimited, invoke_once
 from core.overview import TOPICS
+from core.quantities import facts
 
 
 def object_schema(properties):
@@ -61,7 +62,9 @@ allowed IDs from that slot only. If unsupported, use {"passage_ids":[],"text":""
 Do not require agreement with another paper. Describe each paper's own contribution.
 For methods include design, sample or configuration if available. Preserve qualifications
 and distinguish illustrative figures from measured findings. No generated citations,
-headers or rankings. Repeat quantities exactly. Aim for fewer than 125 characters per answer."""
+headers or rankings. Copy numbers, units and metric names together from the same passage.
+Preserve K/M suffixes, signs and percentages. If uncertain, give a supported qualitative answer
+without the number, or abstain. Aim for fewer than 125 characters per answer."""
 
 
 def request(slots, groups, question, notices):
@@ -80,7 +83,7 @@ def request(slots, groups, question, notices):
     return [SystemMessage(content=PROMPT), HumanMessage(content=json.dumps(payload, ensure_ascii=False))], object_schema(fields)
 
 
-def decode(content, slots, groups, stats, validate):
+def decode(content, slots, groups, stats, validate, rejected=None):
     if not isinstance(content, str) or len(content) > 40000:
         stats["invalid_content"] += 1
         return {}, set()
@@ -110,21 +113,29 @@ def decode(content, slots, groups, stats, validate):
         if not isinstance(refs, list) or not 1 <= len(refs) <= 3 or any(p not in ids for p in refs):
             stats["invalid_passage"] += 1
             continue
-        claim = validate(dict(item, source=source), groups, set(), stats)
+        before = stats["unsupported_number"]
+        claim = validate(dict(item, source=source), groups, set(), stats, eligible=ids)
+        if rejected is not None and stats["unsupported_number"] > before:
+            # Retain only the actual source, never the rejected model text.
+            cited = [groups[source-1][int(pid[1:])-1] for pid in refs]
+            rejected[source, topic] = next((c for c in cited if any(facts(c.page_content))), cited[0])
         if claim:
             accepted[name] = claim
     return accepted, abstained
 
 
-def corrective(state, missing, abstained):
+def corrective(state, missing, abstained, rejected):
     """Keep the top original and try a new focused hit for each unanswered topic."""
     groups = [[] for _ in state["groups"]]
     changed = set()
     for name, (source, topic, ids) in missing.items():
         original = [state["groups"][source-1][int(pid[1:])-1] for pid in ids]
+        failed = rejected.get((source, topic))
+        if failed:
+            original.sort(key=lambda c: c is not failed)
         key = next((k for k in state["vectors"] if LABELS.get(k, k.title()) == topic), None)
         alternate = None
-        if (name in abstained or not ids) and key in QUERIES and monotonic() - state["started"] < 34:
+        if (failed or name in abstained or not ids) and key in QUERIES and monotonic() - state["started"] < 34:
             focused = ("Which model, training configuration, procedure or sample was used?"
                        if key == "methods" else QUERIES[key])
             hits = select(state["store"], state["paper_ids"][source-1],
@@ -135,6 +146,8 @@ def corrective(state, missing, abstained):
             changed.add(name)
         # A fresh call has its own IDs. The first pass has already resolved every citation.
         picks = [alternate] + original[:1] if alternate else original[:2]
+        if failed and alternate:
+            picks.reverse()  # Preserve the rejected citation even under a tight budget.
         if len(missing) > 8:
             picks = picks[:1]
         for doc in picks:
@@ -151,6 +164,7 @@ def extract(state, validate):
     stats, usage = Counter(), Counter()
     accepted, abstained = {}, set()
     model = agent.get_llm()
+    rejected = {}
     stopped = None
     extra_pages = [set() for _ in groups]
 
@@ -164,6 +178,10 @@ def extract(state, validate):
             stopped = TimeoutError()
             return
         messages, schema = request(batch, docs, state["question"], state["notices"])
+        if repair and rejected:
+            messages[0] = SystemMessage(content=PROMPT + """
+Some quantities failed validation. Use the cited source's original exact notation and unit.
+When a number is ambiguous, describe the supported method or finding qualitatively instead.""")
         bound = model.bind(timeout=min(10 if repair else 16, remaining), max_tokens=3200 if len(batch) > 8 else 2400,
                            **structured(model, schema))
         stats["calls"] += 1
@@ -184,7 +202,7 @@ def extract(state, validate):
             for k in ("input_tokens", "output_tokens"):
                 usage[k] += tokens.get(k, 0)
         start = monotonic()
-        valid, absent = decode(response.content, batch, docs, stats, validate)
+        valid, absent = decode(response.content, batch, docs, stats, validate, rejected)
         stats["validation_ms"] += round((monotonic()-start)*1000)
         accepted.update(valid)
         abstained.update(absent)
@@ -201,7 +219,7 @@ def extract(state, validate):
         # A single recovery can cover all 16 slots using one passage each.
         start = monotonic()
         try:
-            fresh, changed = corrective(state, missing, abstained)
+            fresh, changed = corrective(state, missing, abstained, rejected)
         except Exception:
             # Optional retrieval must not erase verified results after a database failure.
             stats["lookup_failed"] += 1
@@ -214,9 +232,12 @@ def extract(state, validate):
             extra_pages[source-1].update(fresh[source-1][int(pid[1:])-1].metadata["page"] for pid in ids)
         call(retry, fresh, repair=True)
     stats["remaining"] = len(slots) - len(accepted)
-    if stopped and not accepted:
+    for name in accepted:
+        rejected.pop(slots[name][:2], None)
+    stats["numeric_suggestions"] = len(rejected)
+    if stopped and not accepted and not rejected:
         raise stopped
-    return accepted, stats, dict(usage), extra_pages
+    return accepted, stats, dict(usage), extra_pages, rejected
 
 
 def synthesize(state):
@@ -226,7 +247,8 @@ def synthesize(state):
     import re
 
     stats = state["stats"]
-    if (stats["calls"] >= 3 or stats["remaining"] or stats["provider_error"]
+    if (stats["calls"] >= 3 or stats["remaining"] or stats["rebound_citation"]
+            or stats["normalized_number"] or stats["provider_error"]
             or stats["rate_limited"] or monotonic() - state["started"] >= 34):
         return {}
     claims = {
@@ -270,7 +292,7 @@ Return an empty string when comparison is unsupported."""),
         if key not in claims or not isinstance(text, str) or not text.strip() or len(text) > 600:
             continue
         if (set(re.findall(r"\[([^\]]+)\]", text)) != set(claims[key]["claims"])
-                or numbers(text) or re.search(r"(?i)\bpages?\b", text)):
+                or numbers(text) or any(facts(text)) or re.search(r"(?i)\bpages?\b", text)):
             stats["invalid_summary"] += 1
             continue
         row.comparison = text.strip()

@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from core import slots
+from core import quantities, slots
 from core.adaptive import plan, select
 from core.comparison_limits import ComparisonLimited, check_cooldown, invoke_once
 from core.evidence import Claim, numbers
@@ -54,6 +54,7 @@ class Source(BaseModel):
 
 
 class Candidate(BaseModel):
+    numeric_rejection: bool = False
     source: Index
     topic: str
     page: int
@@ -101,7 +102,7 @@ def passage_id(source, position):
     return f"{'ABCD'[source - 1]}{position}"
 
 
-def verified_entry(raw, groups, seen, stats):
+def verified_entry(raw, groups, seen, stats, *, eligible=()):
     if isinstance(raw, dict):
         raw = raw.copy()
         if "passage_id" in raw and "passage_ids" not in raw:
@@ -141,9 +142,22 @@ def verified_entry(raw, groups, seen, stats):
         except ValidationError:
             stats["invalid_passage"] += 1
             return None
-    if not numbers(ref.text).issubset(numbers(" ".join(c.excerpt for c in citations))):
-        stats["unsupported_number"] += 1
-        return None
+    excerpts = [c.excerpt for c in citations]
+    if not quantities.supported(ref.text, excerpts):
+        allowed = set(eligible).difference(ref.passage_ids)
+        alternatives = (chunk for i, chunk in enumerate(chunks, 1) if passage_id(ref.source, i) in allowed)
+        match = quantities.replacement(ref.text, alternatives)
+        if match is None:
+            stats["unsupported_number"] += 1
+            return None
+        try:
+            citations = [Citation(page=match.metadata.get("page"), excerpt=match.page_content.strip())]
+        except ValidationError:
+            stats["invalid_passage"] += 1
+            return None
+        stats["rebound_citation"] += 1
+    elif not numbers(ref.text).issubset(numbers(" ".join(excerpts))):
+        stats["normalized_number"] += 1
     normalized = " ".join(ref.text.split())
     copied = len(normalized) > 140 and any(normalized in " ".join(c.excerpt.split()) for c in citations)
     if not copied and re.search(r"(?i)\b(?:pages?|pp?\.)\s*\d|\[\d", ref.text):
@@ -212,11 +226,11 @@ def validated_findings(content, groups, stats=None):
         if not row.evidence:
             stats["empty_row"] += 1
             continue
-        supported = numbers(" ".join(item.text for item in row.evidence))
+        supported = [item.text for item in row.evidence]
         if (
             len(row.evidence) < 2
             or len(row.evidence) != len(entries)
-            or not numbers(row.comparison).issubset(supported)
+            or not quantities.supported(row.comparison, supported)
         ):
             row.comparison = ""
         findings.append(row)
@@ -286,17 +300,18 @@ class ComparisonState(TypedDict, total=False):
     question: str
     topics: tuple
     extra_pages: list
+    rejected: dict
     retrieval_ms: int
     request_id: str
 
 
 def batch_node(state):
-    accepted, stats, usage, extra_pages = slots.extract(state, verified_entry)
+    accepted, stats, usage, extra_pages, rejected = slots.extract(state, verified_entry)
     rows = [Finding(topic=t, comparison="", evidence=[]) for t in state["topics"]]
     for name, (source, topic, _) in slots.grid(state["groups"], state["topics"]).items():
         if name in accepted:
             rows[state["topics"].index(topic)].evidence.append(accepted[name])
-    return {"rows": rows, "stats": stats, "usage": usage, "extra_pages": extra_pages}
+    return {"rows": rows, "stats": stats, "usage": usage, "extra_pages": extra_pages, "rejected": rejected}
 
 
 
@@ -471,7 +486,7 @@ def build_comparison():
 workflow = build_comparison()
 
 
-def generate(messages, groups, overview, notices=None, started=None, *, context=None, sources=None):
+def generate(messages, groups, overview, notices=None, started=None, *, context=None, sources=None, rejected=None):
     result = workflow.invoke(
         {
             **(context or {}),
@@ -484,6 +499,8 @@ def generate(messages, groups, overview, notices=None, started=None, *, context=
     )
     rows, stats, usage = result["rows"], result["stats"], result["usage"]
     accepted = sum(len(row.evidence) for row in rows)
+    if rejected is not None:
+        rejected.update(result.get("rejected", {}))
     if sources is not None and "extra_pages" in result:
         for source, pages in zip(sources, result["extra_pages"], strict=True):
             source.pages_searched = sorted(set(source.pages_searched) | pages)
@@ -499,7 +516,7 @@ def generate(messages, groups, overview, notices=None, started=None, *, context=
         usage.get("output_tokens"),
         coverage, result.get("retrieval_ms"), result.get("request_id"),
     )
-    if accepted or (result.get("topics") and stats["abstained"] and not any(
+    if accepted or result.get("rejected") or (result.get("topics") and stats["abstained"] and not any(
         stats[k] for k in ("invalid_envelope", "invalid_json", "invalid_entry", "invalid_passage", "omitted")
     )):
         return rows
@@ -559,13 +576,14 @@ outcomes. Preserve those qualifications in claims and synthesis. Keep claims con
             ensure_ascii=False,
         )
         messages = [SystemMessage(content=instructions), HumanMessage(content=payload)]
+    rejected = {}
     if any(groups):
         context = {"request_id": request_id, "retrieval_ms": round((monotonic()-started)*1000)}
         if batched:
             context.update(store=store, paper_ids=paper_ids, vectors=vectors, question=question,
                            topics=slots.topics_for(vectors, is_overview(question)))
         findings = generate(messages, groups, is_overview(question), notices, started,
-                            context=context, sources=sources)
+                            context=context, sources=sources, rejected=rejected)
     candidates = []
     if is_overview(question) or batched:
         for row in findings:
@@ -573,11 +591,15 @@ outcomes. Preserve those qualifications in claims and synthesis. Keep claims con
             for i, group in enumerate(groups, 1):
                 if i in used:
                     continue
-                hit = next((c for c in group if row.topic == "Answer" or row.topic in c.metadata["topics"]), None)
+                key = (i, row.topic)
+                hit = rejected.get(key) or next(
+                    (c for c in group if row.topic == "Answer" or row.topic in c.metadata["topics"]), None
+                )
                 if hit:
                     candidates.append(
                         Candidate(
                             source=i,
+                            numeric_rejection=key in rejected,
                             topic=row.topic,
                             page=hit.metadata["page"],
                             excerpt=hit.page_content,

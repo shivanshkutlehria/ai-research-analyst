@@ -45,7 +45,9 @@ function Results({ report, label }) {
                 <blockquote>{citation.excerpt}</blockquote>
               </details>)}
             </> : candidate ? <>
-              <p>No verified answer. Check this suggested passage for relevance.</p>
+              <p>{candidate.numeric_rejection
+                ? "No verified answer. A quantity could not be confirmed. Check the original passage and its units."
+                : "No verified answer. Check this suggested passage for relevance."}</p>
               <details>
                 <summary>Page {candidate.page} · Review suggestion</summary>
                 <blockquote>{candidate.excerpt}</blockquote>
