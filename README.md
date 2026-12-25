@@ -32,3 +32,5 @@ See [Milestone 4](MILESTONE-4.md) for checks, deployment secrets and recovery. T
 [Milestone 5 · Retrieval benchmark and answer review](MILESTONE-5.md)
 
 [Milestone 8.2 · Multi-paper RAG evaluation and performance benchmarking](MILESTONE-8.2.md)
+
+[Milestone 8.3 · Hybrid retrieval and matched comparison](MILESTONE-8.3.md)

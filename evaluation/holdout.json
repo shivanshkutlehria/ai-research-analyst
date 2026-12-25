@@ -1,0 +1,12 @@
+{
+  "lora": {
+    "arxiv":"2106.09685",
+    "sha256":"e9a0d3128767db616085dc0f4e6e455e672e89af823e8ed1282793682787395a",
+    "targets":[[1,"We propose Low-Rank Adaptation"],[7,"we use the same batch size"],[1,"10,000 times"],[5,"We leave the empirical investigation"]]
+  },
+  "dpr": {
+    "arxiv":"2004.04906",
+    "sha256":"3e67fc1a9977715acf722d85f0b7d124b03715e975f6310a4d6c12094190912f",
+    "targets":[[1,"dense representations alone"],[3,"we use two independent BERT"],[1,"9%-19%"],[5,"lower performance on SQuAD"]]
+  }
+}

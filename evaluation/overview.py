@@ -74,7 +74,7 @@ def retrieve(store, ids, mode):
         return [store.similarity_search_by_vector(vector, k=8, filter={"paper_id": pid})
                 for pid in ids]
     vectors = plan(store, QUESTION)
-    return [select(store, pid, vectors, QUESTION, qualifications=[]) for pid in ids]
+    return [select(store, pid, vectors, QUESTION, qualifications=[], hybrid=False) for pid in ids]
 
 
 def measure(store, pair, mode, repeats):

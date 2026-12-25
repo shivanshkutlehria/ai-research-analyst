@@ -127,11 +127,17 @@ def rank(c, topic, semantic, question):
     return score + min(3, len(terms.intersection(text.split())))
 
 
-def select(store, pid, vectors, question, limit=8, *, qualifications=None):
+def select(store, pid, vectors, question, limit=8, *, qualifications=None, hybrid=True, rerank=None):
     docs = catalog(store, pid) if "general" not in vectors else []
     if qualifications is not None and "findings" in vectors:
         from core.qualification import notices
         qualifications.extend(notices(docs))
+    use_hybrid = hybrid and is_overview(question)
+    if use_hybrid:
+        from core.hybrid import LexicalIndex, bonus, restore_appendix
+        docs = list(restore_appendix(docs))
+
+    lexical = None
     buckets = []
     for topic, vector in vectors.items():
         hits = store.similarity_search_by_vector(vector, k=8, filter={"paper_id": pid})
@@ -144,7 +150,7 @@ def select(store, pid, vectors, question, limit=8, *, qualifications=None):
             if c.metadata.get("section") != "references" and 10 <= len(c.page_content.strip()) <= 800
         ]
         # Keep broad semantic hits as a fallback when no targeted section exists.
-        if topic == "limitations":
+        if topic == "limitations" and not use_hybrid:
             focused = [
                 c
                 for c in pool
@@ -159,7 +165,19 @@ def select(store, pid, vectors, question, limit=8, *, qualifications=None):
             picks = [c for c in pool if c.metadata["section_id"] == first]
         else:
             scores = [(rank(c, topic, ranks.get(key(c), 0), question), i) for i, c in enumerate(pool)]
+            if use_hybrid:
+                if lexical is None or not docs:
+                    lexical = LexicalIndex(pool)
+                weights = lexical.scores(topic)
+                scores = [(score + bonus(pool[i], topic, weights[i]), i) for score, i in scores]
             ranked = sorted(scores, key=lambda pair: -pair[0])
+            if use_hybrid and rerank and ranked:
+                head = ranked[:4]
+                logits = rerank(QUERIES[topic], [pool[i].page_content for _, i in head])
+                ranked = sorted(
+                    [(s + logit, i) for (s, i), logit in zip(head, logits, strict=True)],
+                    key=lambda pair: -pair[0],
+                )
             picks = []
             cap = 2 if len(vectors) > 1 else 4
             for score, i in ranked:
