@@ -76,7 +76,8 @@ Use one to four distinct topics. For each topic write one entry per supported so
 Cite one to three distinct passage_ids from that source only. Their letter determines the paper.
 Read all selected passages together. If a source has an illustrative-results warning,
 explain that its example figures cannot establish effectiveness. Never rank placeholders.
-Write one short sentence in your own words. Omit journal headers and boilerplate.
+For broad questions, answer any supported part independently, even if other aspects are absent.
+Write one self-contained sentence in your own words. Prefer a qualitative fact unless a number is needed. Omit journal headers and boilerplate.
 Use the authors' own objective, not prior work. Separate study design from caveats. Never generate
 quotes, page numbers or other fields. Use only facts supported by the cited passages.
 Copy quantities exactly. Omit unsupported entries. Leave comparison empty unless
@@ -159,8 +160,15 @@ def verified_entry(raw, groups, seen, stats, *, eligible=()):
     elif not numbers(ref.text).issubset(numbers(" ".join(excerpts))):
         stats["normalized_number"] += 1
     normalized = " ".join(ref.text.split())
-    copied = len(normalized) > 140 and any(normalized in " ".join(c.excerpt.split()) for c in citations)
-    if not copied and re.search(r"(?i)\b(?:pages?|pp?\.)\s*\d|\[\d", ref.text):
+    # A short verbatim sentence can include the paper's own bibliography numbers.
+    # Disclose it as a quote only when the entire sentence occurs in one cited passage.
+    marked = re.search(r"(?i)\b(?:pages?|pp?\.)\s*\d|\[\d", ref.text)
+    substantial = len(normalized) > 140 or (eligible and not marked and len(normalized.split()) >= 10)
+    copied = bool(substantial) and any(normalized in " ".join(c.excerpt.split()) for c in citations)
+    if marked and not copied and re.search(r"\[\d+\]", normalized) and len(normalized.split()) >= 5:
+        copied = any(normalized == sentence for citation in citations
+                     for sentence in re.split(r"(?<=[.!?])\s+", " ".join(citation.excerpt.split())))
+    if marked and not copied:
         stats["generated_citation"] += 1
         return None
     if len(ref.text) > 700 and not copied:
@@ -382,7 +390,7 @@ def repair_node(state):
             content=INSTRUCTIONS
             + """
 Return only the requested missing entries using their topic names and allowed IDs. Paraphrase, do not copy.
-Leave comparison empty. Omit unsupported claims. Use one sentence under 200 characters."""
+Give one concrete fact for any supported part. Leave comparison empty. Omit unsupported claims."""
         ),
         HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
     ]
@@ -498,7 +506,13 @@ def generate(messages, groups, overview, notices=None, started=None, *, context=
         }
     )
     rows, stats, usage = result["rows"], result["stats"], result["usage"]
-    accepted = sum(len(row.evidence) for row in rows)
+    presentations = Counter(item.presentation for row in rows for item in row.evidence)
+    accepted = sum(presentations.values())
+    if result.get("topics"):
+        # Count final outputs separately from validation attempts and retry counters.
+        stats["final_answers"] = presentations["answer"]
+        stats["final_quotations"] = presentations["quotation"]
+        stats["final_qualifications"] = presentations["illustrative"]
     if rejected is not None:
         rejected.update(result.get("rejected", {}))
     if sources is not None and "extra_pages" in result:
@@ -516,7 +530,7 @@ def generate(messages, groups, overview, notices=None, started=None, *, context=
         usage.get("output_tokens"),
         coverage, result.get("retrieval_ms"), result.get("request_id"),
     )
-    if accepted or result.get("rejected") or (result.get("topics") and stats["abstained"] and not any(
+    if accepted or result.get("rejected") or (result.get("topics") and (stats["abstained"] or stats["unrelated"]) and not any(
         stats[k] for k in ("invalid_envelope", "invalid_json", "invalid_entry", "invalid_passage", "omitted")
     )):
         return rows

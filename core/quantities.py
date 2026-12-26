@@ -3,7 +3,7 @@
 Each value needs a witness in one passage. This checks numeric consistency, not entailment.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, localcontext
 
 COUNTS = dict(zip(
@@ -18,6 +18,10 @@ UNITS = re.compile(
     r"tasks?|datasets?|samples?|examples?|documents?|papers?|models?|questions?|"
     r"steps?|epochs?|tokens?|parameters?|layers?|iterations?|trials?|interviews?|"
     r"minutes?|seconds?|hours?|days?|months?|years?|ms|kg|mg|km|cm|mm|gb|mb|hz)\b", re.I)
+# Direction matters. A student cohort can be described as participants,
+# but the word "participants" alone cannot establish that they are students.
+POPULATIONS = {"student", "participant", "subject", "patient", "respondent", "learner", "teacher"}
+SAMPLE_SIZE = re.compile(r"\b(?:sample size|cohort size|number of participants)\s*(?:of|was|is|=|:)?\s*$", re.I)
 METRIC = r"(accuracy|precision|recall|f1(?:[ -]score)?|auc)"
 BEFORE = re.compile(r"\b" + METRIC + r"\s*(?:of|was|is|at|reached|=|:)?\s*$", re.I)
 AFTER = re.compile(r"^\s*" + METRIC + r"\b", re.I)
@@ -52,6 +56,8 @@ def facts(text):
             unit = unit.removesuffix("s")
         scale = (match["scale"] or "").strip()
         percent = (match["percent"] or "").lower()
+        if not unit and not percent and SAMPLE_SIZE.search(text[:match.start()]):
+            unit = "participant"
         if raw in COUNTS and not (unit or scale or percent):
             # Ignore idioms such as "one of the authors".
             continue
@@ -79,7 +85,10 @@ def supported(text, excerpts):
     if not needed:
         return True
     for excerpt in excerpts:
-        needed.difference_update(facts(excerpt))
+        for fact in facts(excerpt):
+            needed.discard(fact)
+            if fact.kind == "number" and fact.unit in POPULATIONS:
+                needed.discard(replace(fact, unit="participant"))
         if not needed:
             return True
     return False

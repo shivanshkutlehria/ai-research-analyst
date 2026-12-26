@@ -52,7 +52,7 @@ def format_context(chunks: list) -> tuple[str, list[int]]:
             pages.append(page)
         else:
             page = "?"
-        context_parts.append(f"[Page {page}]\n{chunk.page_content}")
+        context_parts.append(f"[P{len(context_parts)+1}] [Page {page}]\n{chunk.page_content}")
 
     context = "\n\n---\n\n".join(context_parts)
     return context, sorted(set(pages))

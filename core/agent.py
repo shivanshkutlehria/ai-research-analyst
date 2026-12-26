@@ -4,10 +4,15 @@ from langchain_groq import ChatGroq
 from langchain_core.messages import AIMessage, HumanMessage
 from core.retriever import retrieve_chunks, format_context
 from prompts.qa_prompt import QA_PROMPT
+import logging
+from collections import Counter
 import os
 import operator
 import re
 from core.evidence import ABSTAIN, Claim, validated_claims
+from core.slots import object_schema, structured
+
+logger = logging.getLogger(__name__)
 
 
 MAX_HISTORY_MESSAGES = 20  # Ten complete question/answer pairs
@@ -86,8 +91,20 @@ def answer_node(state: AgentState) -> dict[str, Any]:
 
     # Include chat history for follow-up awareness
     messages = state.get("chat_history", []) + [HumanMessage(content=prompt_text)]
-    response = get_llm().invoke(messages)
-    claims = validated_claims(response.content, state["retrieved_chunks"])
+    chunks = state["retrieved_chunks"]
+    schema = object_schema({"claims": {"type": "array", "items": object_schema({
+        "passage_id": {"type": "string", "enum": [f"P{i+1}" for i in range(len(chunks))]},
+        "text": {"type": "string"},
+    })}})
+    model = get_llm()
+    options = structured(model, schema)
+    response = (model.bind(**options) if options else model).invoke(messages)
+    stats = Counter()
+    if response.response_metadata.get("finish_reason") == "length":
+        stats["truncated"] += 1
+    claims = validated_claims(response.content, chunks, stats, question=state["question"])
+    log = logger.warning if stats or not claims else logger.info
+    log("Single-paper chunks=%d accepted=%d diagnostics=%s", len(chunks), len(claims), dict(stats))
     if not claims:
         return {"answer": ABSTAIN, "claims": []}
     answer = "\n".join(f"{c.text} [Page {c.page}]" for c in claims)

@@ -52,6 +52,8 @@ class Fixture:
                 hit = next((p for p in ids if normalize(target) in normalize(data["passages"][p])), None)
                 answer[key] = (dict(passage_ids=[hit], text=target) if hit else
                                dict(passage_ids=[], text=""))
+            assert set(schema["properties"][key]["required"]) == {"passage_ids", "text", "detail"}
+            answer[key]["detail"] = ""
         if self.calls == 1 and self.fault == "envelope":
             answer = {"unexpected": []}
         if self.calls <= 2 and self.fault == "omission":
